@@ -115,6 +115,7 @@ function validateStore(value: unknown): { items: AttentionItem[]; migrated: bool
 
 export class AttentionService {
   private items: AttentionItem[] = [];
+  private threadNames: ReadonlyMap<string, string> = new Map();
   private error?: string;
   private initialized = false;
   private closed = false;
@@ -143,6 +144,28 @@ export class AttentionService {
 
   list(): AttentionSnapshot {
     return { items: clone(this.items).sort((a, b) => b.createdAt - a.createdAt), ...(this.error ? { error: this.error } : {}) };
+  }
+
+  // Names belong only to the inbox views, never the store, hook API or push payload.
+  listForDisplay(): AttentionSnapshot {
+    const snapshot = this.list();
+    for (const item of snapshot.items) {
+      const name = this.completionName(item, this.threadNames);
+      if (name) item.codexThreadName = name;
+    }
+    return snapshot;
+  }
+
+  private completionName(item: AttentionItem, names: ReadonlyMap<string, string>) {
+    if (item.source === "codex" && /^completion-[a-f0-9]{64}$/.test(item.id) && item.codexSessionId) {
+      return names.get(item.codexSessionId);
+    }
+  }
+
+  setCodexThreadNames(names: ReadonlyMap<string, string>): void {
+    const previous = this.threadNames;
+    this.threadNames = names;
+    if (this.items.some(item => this.completionName(item, previous) !== this.completionName(item, names))) this.notify();
   }
 
   get(source: string, id: string): AttentionItem | undefined {
@@ -209,6 +232,10 @@ export class AttentionService {
     this.listeners.clear();
   }
 
+  private notify() {
+    for (const listener of this.listeners) { try { listener(this.list()); } catch { /* Observers cannot undo a durable commit. */ } }
+  }
+
   private mutate<T>(operation: (items: AttentionItem[]) => Promise<{ result: T; sounds: string[] }>): Promise<T> {
     const pending = this.queue.then(async () => {
       if (!this.initialized || this.closed) throw new AttentionError("Attention service is unavailable", 503);
@@ -218,7 +245,7 @@ export class AttentionService {
       await this.persist(items);
       this.items = items;
       if (!this.closed) {
-        for (const listener of this.listeners) { try { listener(this.list()); } catch { /* Observers cannot undo a durable commit. */ } }
+        this.notify();
         for (const sound of sounds) { try { this.options.onSound?.(sound); } catch { /* Delivery is best effort. */ } }
       }
       return result === undefined ? result : clone(result);

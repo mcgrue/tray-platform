@@ -3,6 +3,7 @@ import { codexActivityIcon, codexActivityLegend, mountCodexActivityDetails } fro
 import { mountCodexInstanceComposer } from "./codex-instance-composer";
 import { mountCodexInstanceMenu } from "./codex-instance-menu";
 
+import { instanceKey } from "../shared/agents";
 export type CodexSortColumn = "title" | "workspace" | "vscodePid" | "codexPid" | "lastFileUpdatedAt";
 export type CodexSortDirection = "ascending" | "descending";
 let nextInstanceViewId = 0;
@@ -118,15 +119,15 @@ export function mountCodexInstancesUI(root: HTMLElement, bridge: CodexInstancesB
     table.hidden = !snapshot.instances.length;
     scroller.hidden = table.hidden;
     const focusedDisclosure = (document.activeElement as HTMLElement | null)?.dataset.instanceDisclosure;
-    const focusedRefresh = (document.activeElement as HTMLElement | null)?.closest("[data-activity-details]")?.closest("tr")?.dataset.codexPid;
+    const focusedRefresh = (document.activeElement as HTMLElement | null)?.closest("[data-activity-details]")?.closest("tr")?.dataset.instanceKey;
     let restoreDisclosureFocus: HTMLButtonElement | undefined;
     let restoreRefreshFocus: HTMLButtonElement | undefined;
     activityDetails.clear();
     body.replaceChildren();
     sortCodexInstances(snapshot.instances, sortColumn, sortDirection).forEach(instance => {
       const row = body.insertRow();
-      row.dataset.codexPid = String(instance.codexPid);
-      const identity = JSON.stringify([instance.codexPid, instance.codexStartedAt]);
+      row.dataset.codexPid = String(instance.codexPid); row.dataset.instanceKey = instanceKey(instance);
+      const identity = instanceKey(instance);
       const updated = instance.lastFileUpdatedAt;
       const updatedText = updated !== undefined && Number.isFinite(updated) ? new Date(updated).toLocaleString() : "Unavailable";
       [instance.title || "Window title unavailable", instance.workspace || "Folder unavailable", String(instance.vscodePid), String(instance.codexPid), updatedText].forEach((value, index) => {
@@ -145,9 +146,9 @@ export function mountCodexInstancesUI(root: HTMLElement, bridge: CodexInstancesB
       });
       const activityContainer = document.createElement("div"), activityRoot = document.createElement("div");
       activityContainer.append(activityRoot);
-      activityContainer.id = `instance-${viewId}-${instance.codexPid}-activity`;
+      activityContainer.id = `instance-${viewId}-${instance.agentId || "local"}-${instance.codexPid}-activity`;
       const updateActivity = mountCodexActivityDetails(activityRoot, refreshInstances);
-      activityDetails.set(String(instance.codexPid), updateActivity);
+      activityDetails.set(instanceKey(instance), updateActivity);
       updateActivity(instance, refresh.disabled);
       if (options.phone) {
         const details: HTMLElement[] = [...Array.from(row.cells).slice(1), activityContainer];
@@ -160,7 +161,7 @@ export function mountCodexInstancesUI(root: HTMLElement, bridge: CodexInstancesB
         chevron.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="m6 3 5 5-5 5"/></svg>';
         disclosure.append(row.cells[0].querySelector("[data-codex-activity]")!, title, chevron);
         row.cells[0].replaceChildren(disclosure);
-        details.forEach((cell, index) => { cell.id = `instance-${viewId}-${instance.codexPid}-detail-${index}`; });
+        details.forEach((cell, index) => { cell.id = `instance-${viewId}-${instance.agentId || "local"}-${instance.codexPid}-detail-${index}`; });
         disclosure.setAttribute("aria-controls", details.map(cell => cell.id).join(" "));
         const updateExpanded = () => {
           const open = expanded.has(identity);
@@ -178,7 +179,7 @@ export function mountCodexInstancesUI(root: HTMLElement, bridge: CodexInstancesB
         if (focusedDisclosure === identity) restoreDisclosureFocus = disclosure;
       }
       row.cells[0].append(activityContainer);
-      if (focusedRefresh === String(instance.codexPid) && !activityRoot.hidden) restoreRefreshFocus = activityRoot.querySelector("button")!;
+      if (focusedRefresh === instanceKey(instance) && !activityRoot.hidden) restoreRefreshFocus = activityRoot.querySelector("button")!;
       if (menu) {
         const cell = row.insertCell(); cell.dataset.instanceActions = "";
         cell.appendChild(menu.trigger(instance));
@@ -190,14 +191,19 @@ export function mountCodexInstancesUI(root: HTMLElement, bridge: CodexInstancesB
   }
 
   const unsubscribe = bridge.onCodexInstancesChanged(snapshot => { revision++; render(snapshot); });
+  const unsubscribeDismiss = bridge.onDismissedInstanceDelivery?.(target => {
+    const key = instanceKey(target);
+    composer.closeInstance(key);
+    if (expanded.delete(key) && latest) render(latest);
+  });
   // Expire a last-known indicator even if its producer stops publishing.
   const activityExpiry = setInterval(() => {
     if (!latest || disposed) return;
     for (const row of Array.from(body.rows)) {
-      const instance = latest.instances.find(item => String(item.codexPid) === row.dataset.codexPid);
+      const instance = latest.instances.find(item => instanceKey(item) === row.dataset.instanceKey);
       if (instance) {
         row.querySelector("[data-codex-activity]")?.replaceWith(codexActivityIcon(instance));
-        activityDetails.get(String(instance.codexPid))?.(instance, refresh.disabled);
+        activityDetails.get(instanceKey(instance))?.(instance, refresh.disabled);
       }
     }
   }, 5000);
@@ -208,7 +214,7 @@ export function mountCodexInstancesUI(root: HTMLElement, bridge: CodexInstancesB
     if (disposed || refreshing || refresh.matches(":disabled")) return;
     refreshing = true;
     refresh.disabled = true;
-    latest?.instances.forEach(instance => activityDetails.get(String(instance.codexPid))?.(instance, true));
+    latest?.instances.forEach(instance => activityDetails.get(instanceKey(instance))?.(instance, true));
     const refreshRevision = revision;
     void bridge.refreshCodexInstances().then(snapshot => {
       if (!disposed && revision === refreshRevision) render(snapshot);
@@ -218,10 +224,10 @@ export function mountCodexInstancesUI(root: HTMLElement, bridge: CodexInstancesB
       refreshing = false;
       if (!disposed) {
         refresh.disabled = !!latest?.scanning || !latest?.supported;
-        latest?.instances.forEach(instance => activityDetails.get(String(instance.codexPid))?.(instance, refresh.disabled));
+        latest?.instances.forEach(instance => activityDetails.get(instanceKey(instance))?.(instance, refresh.disabled));
       }
     });
   }
   refresh.addEventListener("click", refreshInstances);
-  return () => { disposed = true; clearInterval(activityExpiry); unsubscribe(); menu?.dispose(); composer.dispose(); root.replaceChildren(); };
+  return () => { disposed = true; clearInterval(activityExpiry); unsubscribe(); unsubscribeDismiss?.(); menu?.dispose(); composer.dispose(); root.replaceChildren(); };
 }

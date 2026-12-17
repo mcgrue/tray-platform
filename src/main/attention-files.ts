@@ -48,6 +48,13 @@ export async function attentionFileResponse(item: AttentionItem, target: string,
     if (error instanceof AttentionError) throw error;
     throw new AttentionError("The linked file is missing or cannot be read on the desktop", 404);
   }
+  return renderAttentionFile(item, target, bytes, download, inlineImage);
+}
+
+export function renderAttentionFile(item: AttentionItem, target: string, bytes: Buffer, download: boolean, inlineImage: boolean) {
+  const link = inlineImage ? localImageLink(target) : localFileLink(target);
+  if (!link || bytes.length > MAX_ATTENTION_FILE_BYTES) throw new AttentionError("Invalid linked file", 400);
+  const canonical = localFileHref(link);
   const filename = link.path.split("/").pop()!;
   const encodedName = encodeURIComponent(filename).replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
   const headers: Record<string, string> = {

@@ -26,10 +26,11 @@
       </div>
     </div>
   </header>
-  <section id="delivery" hidden aria-label="Unconfirmed delivery">
-    <p>A previous send is unconfirmed. Check delivery before sending again.</p>
+  <section id="delivery" hidden aria-labelledby="delivery-heading">
+    <h2 id="delivery-heading">Unconfirmed sends</h2>
+    <ul id="delivery-list"></ul>
+    <button id="toggle-deliveries" type="button" aria-controls="delivery-list" aria-expanded="false" hidden></button>
     <button id="check-delivery" type="button">Check delivery</button>
-    <button id="reset-delivery" type="button">I checked Codex; allow another send</button>
     <p id="delivery-status" role="status"></p>
   </section>
   <nav id="section-tabs"></nav>

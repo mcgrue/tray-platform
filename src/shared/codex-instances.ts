@@ -7,6 +7,8 @@ export type CodexActivityReason = "no-conversations" | "history-unavailable" | "
   | "unsupported-protocol" | "unsupported-state" | "state-unavailable" | "resuming" | "check-failed";
 
 export interface CodexInstance {
+  agentId?: string;
+  offline?: boolean;
   codexPid: number;
   codexStartedAt: string;
   vscodePid: number;
@@ -34,6 +36,7 @@ export interface CodexInstancesSnapshot {
 }
 
 export interface CodexInstancesBridge extends CodexAttachmentsBridge {
+  onDismissedInstanceDelivery?(callback: (target: CodexInstanceTarget) => void): () => void;
   getCodexInstanceTurnSettings?(target: CodexInstanceTarget, conversationId: string): Promise<import("./codex-turn-controls").CodexTurnSettings>;
   getCodexInstances(): Promise<CodexInstancesSnapshot>;
   refreshCodexInstances(): Promise<CodexInstancesSnapshot>;
@@ -44,7 +47,7 @@ export interface CodexInstancesBridge extends CodexAttachmentsBridge {
   onRecoveredCodexInstanceMessage?(callback: (delivery: RecoveredCodexInstanceMessage) => void): () => void;
 }
 
-export interface CodexInstanceTarget { codexPid: number; codexStartedAt: string; }
+export interface CodexInstanceTarget { agentId?: string; codexPid: number; codexStartedAt: string; }
 export interface CodexInstanceConversation { id: string; title: string; lastActiveAt: number; }
 export interface RecoveredCodexInstanceMessage {
   target: CodexInstanceTarget; receipt: import("./codex-message").CodexMessageReceipt;

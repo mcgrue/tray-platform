@@ -1,3 +1,4 @@
+import { isCodexSource } from "../shared/agents";
 import { AttentionBridge, AttentionItem } from "../shared/attention";
 import { attentionCodexSession, MAX_CODEX_MESSAGE_LENGTH } from "../shared/codex-message";
 import { CodexMessageDraft, sameMessageDraft } from "../shared/codex-attachments";
@@ -15,7 +16,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
   let attemptedFromDraft = false;
   let attemptedOptions: CodexTurnOptions | undefined;
   const attachments = newAttachmentDraft();
-  const completion = item.source === "codex" && /^completion-[a-f0-9]{64}$/.test(item.id);
+  const completion = isCodexSource(item.source) && /^completion-[a-f0-9]{64}$/.test(item.id);
   const disclosure = completion ? undefined : document.createElement("details");
   const editor = disclosure || document.createElement("section");
   editor.dataset.codexMessage = "";
@@ -67,7 +68,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
   actions.prepend(attachmentUI.button);
 
   function refresh() {
-    editor.hidden = item.source !== "codex" || !bridge.sendAttentionMessage;
+    editor.hidden = !isCodexSource(item.source) || !bridge.sendAttentionMessage;
     const session = attentionCodexSession(item);
     input.disabled = sending || !session;
     send.disabled = sending || !session || (!input.value.trim() && !attachments.files.length);
@@ -115,7 +116,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
     }
   }
   async function loadSettings() {
-    if (disposed || item.source !== "codex" || !attentionCodexSession(item)) return;
+    if (disposed || !isCodexSource(item.source) || !attentionCodexSession(item)) return;
     const revision = ++settingsRevision;
     if (!bridge.getAttentionTurnSettings) {
       controls.setSettings({ models: [], current: {}, available: false, reason: "Turn settings are unavailable." }); return;

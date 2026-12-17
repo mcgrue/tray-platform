@@ -1,6 +1,8 @@
+import { createCodexRuntime } from "./codex-runtime";
+import { AgentHub } from "./agent-hub";
+import { routeAgents } from "./agent-routing";
 import { app, BrowserWindow, globalShortcut, ipcMain, shell, nativeImage } from "electron";
 import path from "path";
-import { createHash } from "crypto";
 import { AttentionService } from "./attention-service";
 import { createAttentionApi } from "./attention-api";
 import { DesktopService } from "./desktop-service";
@@ -22,15 +24,8 @@ import { CodexInstanceService } from "./codex-instance-service";
 import { CodexActivity } from "./codex-activity";
 import { createCodexInstancesApi } from "./codex-instances-api";
 import { CodexAttention } from "./codex-attention";
-import { CodexMessageService } from "./codex-message-service";
-import { CodexQuestionService } from "./codex-question-service";
 import { externalLinkHandler } from "./external-links";
-import { attentionOperations } from "./attention-operations";
 import { startAttentionWeb } from "./attention-web";
-import { CodexInstanceMessages } from "./codex-instance-messages";
-import { CodexProjectSessions } from "./codex-project-sessions";
-import { createCodexCompletionResume } from "./codex-completion-resume";
-import { CodexApprovalService } from "./codex-approval-service";
 import { CodexAttachments } from "./codex-attachments";
 
 require("dotenv").config();
@@ -72,8 +67,6 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     onSound: (id) => sendAudio("play-sound", id),
   });
   await attention.initialize();
-  const codexApprovals = new CodexApprovalService(attention);
-  await codexApprovals.initialize();
   const codexAttachments = new CodexAttachments(path.join(app.getPath("userData"), "attachments"), bytes => !nativeImage.createFromBuffer(bytes).isEmpty());
   await codexAttachments.initialize();
   const bookmarks = new BookmarkService(path.join(app.getPath("userData"), "bookmarks.json"), {
@@ -86,42 +79,13 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     verifyProcesses: instances => desktop.areProcessesRunning(instances.map(instance => ({ pid: instance.codexPid, startedAt: instance.codexStartedAt }))),
   }) });
   const codexAttention = new CodexAttention(desktop, codexInstances);
-  const codexProjects = new CodexProjectSessions({ processes: () => desktop.listProcesses(),
-    completed: (instance, sessionId, turnId, text, status) => {
-      const id = "completion-" + createHash("sha256").update(JSON.stringify([sessionId, turnId])).digest("hex");
-      void attention.upsert("codex", id, {
-        title: `Codex ${status === "completed" ? "done" : status}: ${instance.title || "project"}`,
-        codexSessionId: sessionId, project: instance.workspace, description: text.slice(0, 18000), sound: "icq",
-        origin: { kind: "vscode-codex", codexPid: instance.codexPid, codexStartedAt: instance.codexStartedAt,
-          vscodePid: instance.vscodePid, vscodeStartedAt: instance.vscodeStartedAt, title: instance.title },
-      }, { createOnly: true }).catch(error => { if (error.status !== 412) console.error("Cannot publish Codex project result:", error); });
-    },
-    interaction: async (instance, method, params, context, proposedItem) => {
-      if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval"].includes(method)) {
-        return codexApprovals.request(instance, method, params, context, proposedItem);
-      }
-      const message = `Codex needs ${method}. Open this project conversation in VS Code to continue.`;
-      await attention.upsert("codex", `project-interaction-${params.threadId || instance.codexPid}`, {
-        title: `Codex needs input: ${instance.title || "project"}`, project: instance.workspace, description: message,
-        ...(typeof params.threadId === "string" ? { codexSessionId: params.threadId } : {}), sound: "icq" });
-      throw new Error(message);
-    },
-  });
-  const codexMessages = new CodexMessageService(undefined, codexProjects,
-    createCodexCompletionResume(codexInstances, codexProjects), async item => {
-      const instances = codexInstances.list().instances;
-      const origin = item.origin;
-      const instance = instances.find(row => origin?.kind === "vscode-codex" && row.codexPid === origin.codexPid &&
-        row.codexStartedAt === origin.codexStartedAt && row.vscodePid === origin.vscodePid && row.vscodeStartedAt === origin.vscodeStartedAt)
-        || instances.find(row => row.workspace && item.project && row.workspace.toLowerCase() === item.project.toLowerCase());
-      if (!instance) throw new Error("No running Codex instance is available for this project. Open it in VS Code and refresh settings.");
-      return codexProjects.turnSettings(instance, item.codexSessionId || "");
-    });
-  const codexInstanceMessages = new CodexInstanceMessages({ inventory: codexInstances, messages: codexMessages, projects: codexProjects,
-    verifyProcesses: identities => desktop.areProcessesRunning(identities) });
-  const codexQuestions = new CodexQuestionService(codexMessages);
-  const operations = attentionOperations(attention, codexMessages, codexQuestions, codexApprovals);
-  const unsubscribeCodex = codexInstances.onChanged(snapshot => {
+  const runtime = await createCodexRuntime(attention, codexInstances, () => desktop.listProcesses(), rows => desktop.areProcessesRunning(rows));
+  const { codexProjects, codexMessages, codexApprovals, codexInstanceMessages } = runtime;
+  const hub = new AgentHub(path.join(app.getPath("userData"), "agents"), attention);
+  await hub.initialize();
+  const routed = routeAgents(hub, attention, runtime, codexInstances);
+  const { operations } = routed;
+  const unsubscribeCodex = routed.instances.onChanged(snapshot => {
     if (rendererReady && !mainWindow.isDestroyed()) mainWindow.webContents.send("codex-instances-changed", snapshot);
   });
   codexInstances.start();
@@ -245,27 +209,27 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     return operations.answer(source, id, answers);
   });
   ipcMain.handle("attention-approval", (event, source: string, id: string) => {
-    requireInbox(event); return codexApprovals.get(source, id);
+    requireInbox(event); return operations.approval!(source, id);
   });
   ipcMain.handle("attention-approve", (event, source: string, id: string, decision: unknown) => {
-    requireInbox(event); return codexApprovals.decide(source, id, decision);
+    requireInbox(event); return operations.approve!(source, id, decision);
   });
   ipcMain.handle("attention-destination", (_event, source: string, id: string, destination: Destination) =>
     attention.setDestination(source, id, destination));
   ipcMain.handle("desktop-windows", () => desktop.listWindows());
-  ipcMain.handle("codex-instances-list", () => codexInstances.list());
-  ipcMain.handle("codex-instances-refresh", () => codexInstances.refresh());
+  ipcMain.handle("codex-instances-list", () => routed.instances.list());
+  ipcMain.handle("codex-instances-refresh", () => routed.instances.refresh());
   ipcMain.handle("codex-instance-conversations", (event, target) => {
-    requireInbox(event); return codexInstanceMessages.conversations(target);
+    requireInbox(event); return routed.messages.conversations(target);
   });
   ipcMain.handle("codex-instance-turn-settings", (event, target, conversationId) => {
-    requireInbox(event); return codexInstanceMessages.turnSettings(target, conversationId);
+    requireInbox(event); return routed.messages.turnSettings(target, conversationId);
   });
   ipcMain.handle("codex-instance-message", async (event, target, conversationId, message, options) => {
     requireInbox(event);
     const resolved = await codexAttachments.message(message, "desktop");
-    return options ? codexInstanceMessages.send(target, conversationId, resolved, options)
-      : codexInstanceMessages.send(target, conversationId, resolved);
+    return options ? routed.messages.send(target, conversationId, resolved, options)
+      : routed.messages.send(target, conversationId, resolved);
   });
   ipcMain.handle("shortcuts-list", () => shortcuts.list());
   ipcMain.handle("shortcuts-set", (_event, key: ShortcutKey, accelerator: string) => shortcuts.set(key, accelerator));
@@ -328,14 +292,14 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
 
   const attentionApi = createAttentionApi({ attention, desktop, prepareInput: (source, input) => codexAttention.prepareInput(source, input) });
   const bookmarkApi = createBookmarkApi({ bookmarks });
-  const codexApi = createCodexInstancesApi(codexInstances);
+  const codexApi = createCodexInstancesApi(routed.instances);
   const server = createServer(Number(process.env.TRAY_PLATFORM_PORT || 22222), {
     apiHandler: async (req, res) => await codexApi(req, res) || await bookmarkApi(req, res) || await attentionApi(req, res),
     playSound: (id) => sendAudio("play-sound", id),
     sayWords: (text) => sendAudio("say-words", text),
   });
   const web = await startAttentionWeb(app.getPath("userData"), path.join(__dirname, "../web"), attention, operations,
-    { instances: codexInstances, messages: codexInstanceMessages }, codexAttachments)
+    { instances: routed.instances, messages: routed.messages }, codexAttachments, hub)
     .catch(error => { console.error("Attention PWA unavailable:", error.message); return undefined; });
   app.on("before-quit", () => {
     quitting = true;
@@ -344,6 +308,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     unsubscribeShortcuts();
     unsubscribeBookmarks();
     unsubscribeCodex();
+    hub.close();
     codexInstances.close();
     codexDiscovery.close();
     codexMessages.close();

@@ -45,6 +45,9 @@ export function codexOriginLabel(origin: CodexOrigin): string {
 }
 
 export interface AttentionItem extends AttentionInput {
+  agentRevision?: string;
+  agentOffline?: boolean;
+  agentWebOrigin?: string;
   source: string;
   id: string;
   state: AttentionState;
@@ -68,6 +71,7 @@ export interface AttentionNavigationProgress extends NavigationProgress {
 }
 
 export interface AttentionBridge extends CodexAttachmentsBridge {
+  onDismissedAttentionDelivery?(callback: (source: string, id: string) => void): () => void;
   getAttentionTurnSettings?(source: string, id: string): Promise<import("./codex-turn-controls").CodexTurnSettings>;
   onRecoveredDelivery?(callback: (delivery: { source: string; id: string; action: "messages" | "answers" | "approvals" }) => void): () => void;
   getAttention(): Promise<AttentionSnapshot>;

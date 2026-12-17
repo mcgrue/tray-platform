@@ -231,7 +231,7 @@ if (require.main === module) {
   run(process.stdin, {
     captureOrigin: process.platform === "win32",
     timeoutMs: process.platform === "win32" ? 3500 : TIMEOUT_MS,
-    endpoint: process.env.TRAY_PLATFORM_ATTENTION_URL || ENDPOINT,
+    endpoint: process.env.TRAY_PLATFORM_ATTENTION_URL || (require("fs").existsSync(path.join(__dirname, "agent-profile")) ? "http://127.0.0.1:22324" : ENDPOINT),
     stateDirectory: path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "tray-platform", "question-state"),
     completionStateDirectory: path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "tray-platform", "completion-state"),
   })

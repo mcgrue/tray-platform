@@ -4,7 +4,7 @@ import { CodexMessageReceipt } from "../shared/codex-message";
 import { CodexMessage } from "./codex-attachments";
 import { CodexTurnOptions } from "../shared/codex-turn-controls";
 
-const projectKey = (value: string) => value.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+const projectKey = (value: string) => value.startsWith("/") ? value : value.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 
 /** Resume a saved completion thread through a live instance in its original project. */
 export function createCodexCompletionResume(instances: { refresh(): Promise<CodexInstancesSnapshot> },

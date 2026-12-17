@@ -39,7 +39,7 @@ export function mountCodexInstanceMenu(root: HTMLElement, onMessage: (instance: 
   message.addEventListener("click", () => {
     if (!active || message.matches(":disabled")) return;
     const instance = active.instance;
-    close(); onMessage(instance);
+    close(); if (!instance.offline) onMessage(instance);
   });
   const outside = (event: Event) => {
     if (active && !menu.contains(event.target as Node) && !active.trigger.contains(event.target as Node)) close();
@@ -59,7 +59,7 @@ export function mountCodexInstanceMenu(root: HTMLElement, onMessage: (instance: 
   return {
     trigger(instance: CodexInstance) {
       const button = document.createElement("button");
-      button.type = "button"; button.dataset.instanceMenuToggle = "";
+      button.type = "button"; button.disabled = !!instance.offline; button.dataset.instanceMenuToggle = "";
       button.setAttribute("aria-label", `More options for ${instance.title || instance.workspace || "Codex"} (PID ${instance.codexPid})`);
       button.setAttribute("aria-haspopup", "menu"); button.setAttribute("aria-controls", menu.id);
       button.setAttribute("aria-expanded", "false"); button.title = "More options";
@@ -69,7 +69,7 @@ export function mountCodexInstanceMenu(root: HTMLElement, onMessage: (instance: 
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); open(instance, button); }
       });
       // Activity snapshots rebuild rows; retain the open menu for the same process identity.
-      if (active?.instance.codexPid === instance.codexPid && active.instance.codexStartedAt === instance.codexStartedAt) {
+      if (active?.instance.codexPid === instance.codexPid && active.instance.agentId === instance.agentId && active.instance.codexStartedAt === instance.codexStartedAt) {
         active = { instance, trigger: button }; button.setAttribute("aria-expanded", "true");
         menu.setAttribute("aria-label", button.getAttribute("aria-label")!);
       }

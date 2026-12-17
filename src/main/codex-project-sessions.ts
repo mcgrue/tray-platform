@@ -9,7 +9,7 @@ import { CodexTurnCurrent, CodexTurnModel, CodexTurnNotStartedError, CodexTurnOp
   resolveTurnOptions, validateTurnOptions } from "../shared/codex-turn-controls";
 
 const identity = (instance: CodexInstance) => JSON.stringify([instance.codexPid, instance.codexStartedAt]);
-const normalized = (value: string) => value.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+const normalized = (value: string) => process.platform !== "win32" && value.startsWith("/") ? path.normalize(value) : value.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
 interface Runtime { client: CodexRpc; cwd: string; instance: CodexInstance; sessions: Set<string>; turns: Map<string, string>;
   output: Map<string, Map<string, string>>; settings: Map<string, CodexTurnCurrent>; created: Set<string>; }
 
@@ -141,7 +141,7 @@ export class CodexProjectSessions {
     let cursor: string | null = null;
     const seen = new Set<string>();
     do {
-      const page = await runtime.client.request("model/list", { cursor, limit: 100, includeHidden: false });
+      const page: { data: any[]; nextCursor?: string } = await runtime.client.request("model/list", { cursor, limit: 100, includeHidden: false });
       if (!Array.isArray(page?.data)) throw new Error("Codex model catalog is unavailable.");
       for (const row of page.data) {
         if (typeof row?.model !== "string" || typeof row?.displayName !== "string" || !Array.isArray(row.supportedReasoningEfforts)) continue;

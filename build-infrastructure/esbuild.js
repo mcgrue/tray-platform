@@ -25,6 +25,9 @@ const commonConfig = {
   metafile: true,
 };
 
+esbuild.build({ ...commonConfig, platform: "node", target: "node20", entryPoints: ["src/agent/service.ts"],
+  outfile: "dist/agent/service.cjs" }).catch(() => process.exit(1));
+
 // Keep the browser bundle independent of Electron's renderer and preload.
 esbuild.build({
   ...commonConfig, platform: "browser", entryPoints: ["src/web/renderer.ts"], outfile: "dist/web/index.js", sourcemap: false,

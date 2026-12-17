@@ -24,6 +24,11 @@ label > input, label > select, label > textarea, label > [data-mobile-message-in
 .notifications-header h2 { margin: 0; }
 .notifications-header button { margin: 0; }
 #delivery { padding: 12px; margin-bottom: 16px; border: 1px solid var(--destructive); border-radius: var(--radius); }
+#delivery h2 { margin: 0; }
+#delivery-list { list-style: none; margin: 8px 0; padding: 0; }
+#delivery-list li { padding: 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+#delivery-list p { margin: 4px 0; }
+#delivery-status:empty, #delivery-list [role="alert"]:empty { display: none; }
 article { scroll-margin-top: 12px; }
 [data-collapsible-attention] { padding: 16px; }
 [data-collapsible-attention] > h3 { margin: 0; }
@@ -61,3 +66,5 @@ nav[aria-label="Attention views"] button { flex: 1; white-space: nowrap; }
 [data-phone-instances] [data-codex-instance-composer] { padding: 16px; overflow-wrap: anywhere; }
 [data-phone-instances] [data-codex-instance-composer] :is(select, textarea) { min-width: 0; max-width: 100%; }
 @media (max-width: 360px) { .web-header { gap: 8px; } .web-header > span { font-size: 11px; letter-spacing: .08em; } }
+
+[data-attention-key] fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }

@@ -1,3 +1,5 @@
+import { createHash } from "crypto";
+import { agentIdPattern, agentSource } from "../shared/agents";
 import { promises as fs } from "fs";
 import path = require("path");
 import { randomBytes } from "crypto";
@@ -108,7 +110,7 @@ function validateStore(value: unknown): { items: AttentionItem[]; migrated: bool
     const state = store.version === 1 && item.state === "snoozed" ? "pending" : item.state;
     if (!["pending", "done"].includes(state)) throw new Error("Invalid attention state");
     if (![item.createdAt, item.updatedAt].every(time => Number.isSafeInteger(time) && time >= 0)) throw new Error("Invalid attention timestamps");
-    return { ...validateAttentionInput(item), source: item.source, id: item.id, state, createdAt: item.createdAt, updatedAt: item.updatedAt };
+    return { ...validateAttentionInput(item), ...(agentSource(item.source) && typeof item.agentRevision === "string" ? { agentRevision: item.agentRevision } : {}), source: item.source, id: item.id, state, createdAt: item.createdAt, updatedAt: item.updatedAt };
   });
   return { items, migrated: store.version === 1 };
 }
@@ -141,8 +143,44 @@ export class AttentionService {
     this.initialized = true;
   }
 
+  agentWebOrigin?: string;
+  agentOnline?: (id: string) => boolean;
+
+  notifyAvailability() {
+    for (const listener of this.listeners) listener(this.list());
+  }
+
+  /** The sender supplies a local item. Its authenticated identity supplies the namespace. */
+  async importAgentItem(agentId: string, remote: AttentionItem) {
+    if (!agentIdPattern.test(agentId) || !remote || !["codex", CODEX_APPROVAL_SOURCE].includes(remote.source) ||
+        !["pending", "done"].includes(remote.state) || (remote.source === CODEX_APPROVAL_SOURCE) !== Boolean(remote.approval))
+      throw new AttentionError("Invalid agent item");
+    const source = `agent.${agentId}.${remote.source}`;
+    validateAttentionIdentity(source, remote.id);
+    const data = validateAttentionInput(remote);
+    delete data.origin;
+    delete data.destination;
+    const revision = createHash("sha256").update(JSON.stringify([data, remote.state, remote.updatedAt])).digest("hex");
+    if (this.get(source, remote.id)?.agentRevision === revision) return;
+    await this.mutate(async items => {
+      const index = items.findIndex(item => item.source === source && item.id === remote.id);
+      const previous = items[index];
+      if (previous?.agentRevision === revision) return { result: undefined, sounds: [] };
+      const now = this.now();
+      const next: AttentionItem = { ...data, source, id: remote.id, agentRevision: revision,
+        state: data.approval || remote.state === "done" ? remote.state : previous?.state || "pending",
+        createdAt: previous?.createdAt ?? now, updatedAt: now };
+      if (previous) items[index] = next; else items.push(next);
+      return { result: undefined, sounds: !previous && next.state === "pending" && data.sound ? [data.sound] : [] };
+    });
+  }
+
   list(): AttentionSnapshot {
-    return { items: clone(this.items).sort((a, b) => b.createdAt - a.createdAt), ...(this.error ? { error: this.error } : {}) };
+    return { items: clone(this.items).map(item => {
+      const peer = agentSource(item.source);
+      if (peer && this.agentOnline) { item.agentOffline = !this.agentOnline(peer.agentId); item.agentWebOrigin = this.agentWebOrigin; }
+      return item;
+    }).sort((a, b) => b.createdAt - a.createdAt), ...(this.error ? { error: this.error } : {}) };
   }
 
   get(source: string, id: string): AttentionItem | undefined {

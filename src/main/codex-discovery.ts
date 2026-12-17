@@ -17,7 +17,7 @@ export interface CodexProcessMatch {
 export function findCodexProcesses(processes: ProcessDescriptor[]): CodexProcessMatch[] {
   const byPid = new Map(processes.map(item => [item.pid, item]));
   const matches: CodexProcessMatch[] = [];
-  for (const codex of processes.filter(item => /^codex\.exe$/i.test(item.name))) {
+  for (const codex of processes.filter(item => /^(codex\.exe|codex)$/i.test(item.name))) {
     let child = codex;
     let vscode: ProcessDescriptor | undefined;
     let main: ProcessDescriptor | undefined;
@@ -27,7 +27,7 @@ export function findCodexProcesses(processes: ProcessDescriptor[]): CodexProcess
       // A later-created parent is a recycled PID, not an ancestor.
       if (!parent || Date.parse(parent.startedAt) > Date.parse(child.startedAt)) break;
       seen.add(parent.pid);
-      if (isCode(parent.name)) { vscode ||= parent; main = parent; }
+      if (isCode(parent.name) || (codex.name === "codex" && parent.name === "node" && /(?:^|\s)--type=extensionHost(?:\s|$)/.test(parent.commandLine || ""))) { vscode ||= parent; main = parent; }
       child = parent;
     }
     if (vscode && main) matches.push({ codex, vscode, main });

@@ -1,3 +1,4 @@
+import { isCodexSource } from "../shared/agents";
 import { AttentionItem } from "./attention";
 import { CodexMessageReceipt, legacyCodexIdentity } from "./codex-message";
 
@@ -12,7 +13,7 @@ export interface CodexQuestionAnswer { index: number; answer: string; }
 export interface CodexAnswerReceipt extends CodexMessageReceipt { remainingQuestions: number; warning?: string; }
 
 export function hasCodexAsyncQuestion(item: AttentionItem): boolean {
-  return item.source === "codex" && Boolean(legacyCodexIdentity(item)) &&
+  return isCodexSource(item.source) && Boolean(legacyCodexIdentity(item)) &&
     /^Tool: request_user_input_async\r?$/m.test((item.description || "").split(/\r?\n\r?\n/, 1)[0]);
 }
 

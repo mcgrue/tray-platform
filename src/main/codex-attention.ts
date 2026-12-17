@@ -81,8 +81,9 @@ export class CodexAttention {
       if (!instance) throw new Error("The originating Codex or VS Code process has exited or changed. Choose a destination manually.");
     }
     if (!instance.title) throw new Error("The originating VS Code window title is unavailable. Refresh Codex Instances and try Go again.");
+    const { vscodeMainPid, title } = instance;
     const windows: WindowDestination[] = (await this.desktop.listWindows()).filter(window =>
-      window.pid === instance.vscodeMainPid && window.title === instance.title);
+      window.pid === vscodeMainPid && window.title === title);
     if (windows.length !== 1) throw new Error(windows.length
       ? "Several VS Code windows have this title. Choose the destination manually."
       : "The originating VS Code window has closed or changed title. Refresh Codex Instances and try Go again.");

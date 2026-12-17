@@ -1,3 +1,4 @@
+import { isCodexSource } from "../shared/agents";
 import { AttentionItem } from "./attention";
 
 export const MAX_CODEX_MESSAGE_LENGTH = 20000;
@@ -11,7 +12,7 @@ export function legacyCodexIdentity(item: AttentionItem): { session: string; tur
 }
 
 export function attentionCodexSession(item: AttentionItem): string | undefined {
-  if (item.source !== "codex") return undefined;
+  if (!isCodexSource(item.source)) return undefined;
   return isCodexSessionId(item.codexSessionId) ? item.codexSessionId : legacyCodexIdentity(item)?.session;
 }
 

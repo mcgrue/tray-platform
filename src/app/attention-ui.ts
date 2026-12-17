@@ -1,3 +1,4 @@
+import { agentSource, isCodexSource } from "../shared/agents";
 import { AttentionBridge, AttentionItem, AttentionSnapshot, AttentionState, canNavigateAttention, codexOriginLabel, UrlDestination } from "../shared/attention";
 import { initialNavigationProgress, navigationProgressButton, navigationProgressText } from "./navigation-progress";
 import { mountCodexMessageUI } from "./codex-message-ui";
@@ -65,7 +66,7 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
   tabs.setAttribute("aria-label", "Attention views");
   const list = element("div");
   const empty = element("p");
-  const cards = new Map<string, { node: HTMLElement; expand(): void; update(item: AttentionItem): void; dispose(): void }>();
+  const cards = new Map<string, { node: HTMLElement; setExpanded(expanded: boolean): void; update(item: AttentionItem): void; dispose(): void }>();
   const tabButtons = new Map<AttentionState, HTMLButtonElement>();
   let revealedKey = "";
   (["pending", "done"] as AttentionState[]).forEach(state => {
@@ -161,18 +162,20 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
     const reopen = button("Reopen", () => void perform(() => bridge.setAttentionState(item.source, item.id, "pending")));
     if (!phone) actions.appendChild(go);
     actions.append(phoneLink, done, reopen);
-    const questionRoot = element("section");
-    const approvalRoot = element("section");
+    const questionRoot = element("fieldset");
+    const approvalRoot = element("fieldset");
     body.append(metadata, origin, description, approvalRoot, questionRoot, destination, progress, failure, actions);
     const approval = mountCodexApprovalUI(approvalRoot, bridge, item);
+    const peer = agentSource(item.source);
+    const fileOrigin = phone ? "" : item.agentWebOrigin || "";
     const markdownOptions = {
-      ...(options.navigation === "phone" ? { localLink: (href: string) => attentionFileHref(item, href) } : {}),
-      ...(item.source === "codex" && item.id.startsWith("completion-") ? {
-        localImage: (href: string) => options.navigation === "phone" ? attentionImageHref(item, href) : href,
+      ...(phone || peer ? { localLink: (href: string) => fileOrigin + attentionFileHref(item, href) } : {}),
+      ...(isCodexSource(item.source) && item.id.startsWith("completion-") ? {
+        localImage: (href: string) => phone || peer ? fileOrigin + attentionImageHref(item, href) : href,
       } : {}),
     };
     const question = mountCodexQuestionUI(questionRoot, bridge, item, () => { questionLoaded = true; refresh(); }, markdownOptions);
-    const messageRoot = element("section");
+    const messageRoot = element("fieldset");
     body.appendChild(messageRoot);
     const message = mountCodexMessageUI(messageRoot, bridge, item, { phone: options.navigation === "phone" });
     const detailRoot = element("section");
@@ -182,9 +185,10 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
 
     function refresh() {
       const content = attentionContent(item);
-      titleText.textContent = content.title;
+      titleText.textContent = peer ? peer.agentId + " / " + content.title : content.title;
       if (disclosure) titleText.title = content.title;
-      metadata.textContent = [item.source, item.project, new Date(item.createdAt).toLocaleString()].filter(Boolean).join(" · ");
+      for (const group of [questionRoot, approvalRoot, messageRoot]) group.disabled = !!item.agentOffline;
+      metadata.textContent = [peer ? peer.agentId + (item.agentOffline ? " (offline)" : "") + " / " + peer.source : item.source, item.project, new Date(item.createdAt).toLocaleString()].filter(Boolean).join(" · ");
       if (renderedDescription !== content.description) {
         description.innerHTML = renderAttentionMarkdown(content.description, markdownOptions);
         renderedDescription = content.description;
@@ -210,7 +214,7 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
       [done, reopen].forEach(control => { control.disabled = busy; });
     }
     refresh();
-    return { node, expand() { setExpanded(true); }, update(next: AttentionItem) { item = next; refresh(); approval.update(item); question.update(item); message.update(item); details?.update(item); }, dispose() { unsubscribeProgress?.(); approval.dispose(); question.dispose(); message.dispose(); details?.dispose(); } };
+    return { node, setExpanded, update(next: AttentionItem) { item = next; refresh(); approval.update(item); question.update(item); message.update(item); details?.update(item); }, dispose() { unsubscribeProgress?.(); approval.dispose(); question.dispose(); message.dispose(); details?.dispose(); } };
   }
 
   function render() {
@@ -250,11 +254,12 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
     });
     if (reveal) {
       const entry = cards.get(targetKey);
-      entry?.expand(); entry?.node.scrollIntoView({ block: "start" });
+      entry?.setExpanded(true); entry?.node.scrollIntoView({ block: "start" });
     }
   }
 
   const unsubscribe = bridge.onAttentionChanged(next => { revision++; snapshot = next; render(); });
+  const unsubscribeDismiss = bridge.onDismissedAttentionDelivery?.((source, id) => cards.get(attentionKey({ source, id }))?.setExpanded(false));
   const unsubscribeShow = bridge.onShowAttention?.(() => {
     active = "pending";
     render();
@@ -267,5 +272,5 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
     render();
   }).catch(reason => { if (!disposed && revision === initialRevision) { status.textContent = ""; error.textContent = errorText(reason); } });
 
-  return () => { disposed = true; unsubscribe(); unsubscribeShow?.(); cards.forEach(entry => entry.dispose()); cards.clear(); root.replaceChildren(); };
+  return () => { disposed = true; unsubscribe(); unsubscribeDismiss?.(); unsubscribeShow?.(); cards.forEach(entry => entry.dispose()); cards.clear(); root.replaceChildren(); };
 }

@@ -1,3 +1,6 @@
+import { AgentHub } from "./agent-hub";
+import { agentSource } from "../shared/agents";
+import { renderAttentionFile } from "./attention-files";
 import http, { IncomingMessage, ServerResponse } from "http";
 import path from "path";
 import { promises as fs } from "fs";
@@ -41,7 +44,7 @@ const assetTypes: Record<string, string> = {
 
 export function createAttentionWeb(options: {
   config: AttentionWebConfig; attention: AttentionService; operations: ReturnType<typeof attentionOperations>;
-  receipts: WebReceipts; push: WebPushService; assets: string; codex?: WebCodexInstances; attachments?: CodexAttachments;
+  receipts: WebReceipts; push: WebPushService; assets: string; hub?: AgentHub; codex?: WebCodexInstances; attachments?: CodexAttachments;
 }) {
   const { config, attention, operations, receipts, push } = options;
   const resolveMessage = async (value: unknown, user: string) => {
@@ -51,13 +54,13 @@ export function createAttentionWeb(options: {
   };
   const secret = randomBytes(32), streams = new Set<ServerResponse>();
   const csrf = (user: string) => createHmac("sha256", secret).update(user).digest("hex");
-  const authorize = (req: IncomingMessage) => {
+  const authorize = (req: IncomingMessage, agent = false) => {
     const user = req.headers["tailscale-user-login"];
     if (!isLoopback(req.socket.remoteAddress) || typeof user !== "string" || !config.allowedUsers.includes(user)) throw new AttentionError("Tailscale identity is not authorized", 403);
     if (req.headers.host !== new URL(config.origin).host) throw new AttentionError("Unexpected host", 403);
     if (req.headers.origin && req.headers.origin !== config.origin) throw new AttentionError("Unexpected origin", 403);
     if ((req.url || "").startsWith("/api/") && req.headers["sec-fetch-site"] === "cross-site") throw new AttentionError("Cross-site API access is not permitted", 403);
-    if (req.method === "POST") {
+    if (req.method === "POST" && !agent) {
       const token = req.headers["x-tray-csrf"];
       if (req.headers.origin !== config.origin || typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token) ||
         !timingSafeEqual(Buffer.from(token), Buffer.from(csrf(user)))) throw new AttentionError("Reload the pane before sending", 403);
@@ -81,7 +84,11 @@ export function createAttentionWeb(options: {
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     try {
-      const user = authorize(req), pathname = (req.url || "").split("?")[0];
+      const pathname = (req.url || "").split("?")[0];
+      if (options.hub && pathname.startsWith("/api/agents/v1/")) {
+        authorize(req, true); await options.hub.handle(req, res); return;
+      }
+      const user = authorize(req);
       if (req.method !== "GET" && req.method !== "POST") throw new AttentionError("Method not allowed", 405);
       if (pathname === "/api/attachments" && req.method === "POST") {
         if (!options.attachments) throw new AttentionError("Attachments are unavailable", 503);
@@ -114,11 +121,13 @@ export function createAttentionWeb(options: {
         if (pathname === "/api/codex-instances/refresh" && req.method === "POST") {
           await readJson(req); sendJson(res, 200, await instances.refresh()); return;
         }
-        const route = /^\/api\/codex-instances\/([1-9]\d*)\/([^/]+)\/(conversations|messages|turn-settings)$/.exec(pathname);
+        const agentRoute = /^\/api\/codex-instances\/agent\/([a-z0-9][a-z0-9-]{0,39})\//.exec(pathname);
+        const instancePath = agentRoute ? pathname.replace(agentRoute[0], "/api/codex-instances/") : pathname;
+        const route = /^\/api\/codex-instances\/([1-9]\d*)\/([^/]+)\/(conversations|messages|turn-settings)$/.exec(instancePath);
         if (!route) throw new AttentionError("Unknown endpoint", 404);
         let startedAt: string;
         try { startedAt = decodeURIComponent(route[2]); } catch { throw new AttentionError("Invalid URL encoding"); }
-        const target = { codexPid: Number(route[1]), codexStartedAt: startedAt };
+        const target = { ...(agentRoute ? { agentId: agentRoute[1] } : {}), codexPid: Number(route[1]), codexStartedAt: startedAt };
         if (!Number.isSafeInteger(target.codexPid) || !Number.isFinite(Date.parse(startedAt))) throw new AttentionError("Invalid Codex instance");
         if (route[3] === "conversations" && req.method === "GET") { sendJson(res, 200, await messages.conversations(target)); return; }
         if (route[3] === "turn-settings" && req.method === "GET") {
@@ -154,8 +163,13 @@ export function createAttentionWeb(options: {
         const item = attention.get(source, id);
         if (!item) throw new AttentionError("Attention item no longer exists", 404);
         const query = new URL(req.url!, config.origin).searchParams;
-        const file = await attentionFileResponse(item, query.get("target") || "", query.get("download") === "1",
-          () => operations.questions(source, id), query.get("inline") === "1");
+        const peer = agentSource(source), target = query.get("target") || "", download = query.get("download") === "1", inline = query.get("inline") === "1";
+        let file;
+        if (peer) {
+          if (!options.hub) throw new AttentionError("Agent unavailable", 503);
+          const bytes = await options.hub.command(peer.agentId, "file", { source: peer.source, id, fileTarget: target, inline });
+          file = renderAttentionFile(item, target, Buffer.from(bytes, "base64"), download, inline);
+        } else file = await attentionFileResponse(item, target, download, () => operations.questions(source, id), inline);
         res.writeHead(200, { ...file.headers, "Content-Length": file.body.length }); res.end(file.body); return;
       }
       if (action === "questions" && req.method === "GET") { sendJson(res, 200, await operations.questions(source, id)); return; }
@@ -187,15 +201,17 @@ export function createAttentionWeb(options: {
 }
 
 export async function startAttentionWeb(userData: string, assets: string, attention: AttentionService,
-  operations: ReturnType<typeof attentionOperations>, codex?: WebCodexInstances, attachments?: CodexAttachments) {
+  operations: ReturnType<typeof attentionOperations>, codex?: WebCodexInstances, attachments?: CodexAttachments, hub?: AgentHub) {
   const raw = await readWebStore<any>(path.join(userData, "web-config.json"), null);
   if (!raw || raw.enabled === false) return;
   const config = validateWebConfig(raw);
+  attention.agentWebOrigin = config.origin;
   const receipts = new WebReceipts(path.join(userData, "web-receipts.json")); await receipts.initialize();
+  if (hub) hub.webReceipts = receipts;
   const push = new WebPushService(path.join(userData, "web-push.json"), config.origin, undefined, config.allowedUsers);
   await push.initialize(attention.list());
   const unsubscribe = attention.onChanged(snapshot => push.update(snapshot));
-  const web = createAttentionWeb({ config, attention, operations, receipts, push, assets, codex, attachments });
+  const web = createAttentionWeb({ config, attention, operations, receipts, push, assets, codex, attachments, hub });
   try { await new Promise<void>((resolve, reject) => { web.server.once("error", reject); web.server.listen(config.port, "127.0.0.1", resolve); }); }
   catch (error) { unsubscribe(); push.close(); web.close(); throw error; }
   console.log(`Attention PWA listening on 127.0.0.1:${config.port}; external origin ${config.origin}`);

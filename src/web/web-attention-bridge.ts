@@ -5,6 +5,7 @@ import { CodexInstanceConversation, CodexInstancesBridge, CodexInstancesSnapshot
 import { CodexApproval, CodexApprovalDecision, CodexApprovalReceipt } from "../shared/codex-approval";
 import { CodexAttachment, CodexAttachmentUpload, CodexMessageDraft } from "../shared/codex-attachments";
 import { CodexTurnOptions, CodexTurnSettings } from "../shared/codex-turn-controls";
+import { deliveryTarget, PendingDelivery } from "./pending-delivery";
 
 interface Receipt { state: "unknown" | "succeeded" | "rejected"; result?: any; error?: string; }
 export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge {
@@ -16,6 +17,10 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
   private pendingValues = new Map<string, any>(); // Only in memory; never persist message text.
   private stopped = false;
   private pending = new Map<string, string>();
+  private busyRequests = new Set<string>();
+  private dismissing = new Set<string>();
+  private dismissedAttention = new Set<(source: string, id: string) => void>();
+  private dismissedInstances = new Set<(target: CodexInstanceTarget) => void>();
   private checking?: Promise<void>;
   private recovered = new Set<(delivery: { source: string; id: string; action: "messages" | "answers" | "approvals" }) => void>();
   constructor(private connection: (online: boolean) => void, private deliveryChanged: () => void) {
@@ -87,17 +92,19 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
     }
     const requestId = `${Date.now()}-${crypto.randomUUID()}`;
     this.pending.set(route, requestId);
-    try { this.savePending(); } catch { this.pending.delete(route); throw new Error("Browser storage is unavailable; sending is disabled to prevent duplicate delivery."); }
+    this.busyRequests.add(requestId);
+    try { this.savePending(); } catch { this.busyRequests.delete(requestId); this.pending.delete(route); throw new Error("Browser storage is unavailable; sending is disabled to prevent duplicate delivery."); }
     this.pendingValues.set(route, value);
     let receipt: Receipt;
     try { receipt = await this.request<Receipt>(route, { requestId, value }); }
     catch { throw new Error("Delivery is unconfirmed. Use Check delivery above before sending again."); }
+    finally { this.busyRequests.delete(requestId); if (this.pending.get(route) === requestId) this.deliveryChanged(); }
     if (receipt.state === "rejected") {
-      if (this.pending.get(route) === requestId) { this.pending.delete(route); this.pendingValues.delete(route); this.savePending(); }
+      this.forgetDelivery(route, requestId);
       throw new Error(receipt.error || "Codex did not start this turn.");
     }
     if (receipt.state !== "succeeded") throw new Error(`${receipt.error || "Delivery was not confirmed"}. Check Codex before allowing another send.`);
-    if (this.pending.get(route) === requestId) { this.pending.delete(route); this.pendingValues.delete(route); this.savePending(); }
+    this.forgetDelivery(route, requestId);
     return receipt.result;
   }
   uploadCodexAttachment(upload: CodexAttachmentUpload) { return this.request<CodexAttachment>("/api/attachments", upload, 90000); }
@@ -117,7 +124,7 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
     this.instanceListeners.add(callback); return () => { this.instanceListeners.delete(callback); };
   }
   private instanceRoute(target: CodexInstanceTarget, action: string) {
-    return `/api/codex-instances/${target.codexPid}/${encodeURIComponent(target.codexStartedAt)}/${action}`;
+    return `/api/codex-instances/${target.agentId ? "agent/" + encodeURIComponent(target.agentId) + "/" : ""}${target.codexPid}/${encodeURIComponent(target.codexStartedAt)}/${action}`;
   }
   getCodexInstanceConversations(target: CodexInstanceTarget) {
     return this.request<CodexInstanceConversation[]>(this.instanceRoute(target, "conversations"));
@@ -132,28 +139,62 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
     this.recoveredInstances.add(callback); return () => { this.recoveredInstances.delete(callback); };
   }
   get pendingCount() { return this.pending.size; }
+  get pendingDeliveries(): PendingDelivery[] {
+    return Array.from(this.pending, ([route, requestId]) => ({ route, requestId, target: deliveryTarget(route), busy: this.busyRequests.has(requestId) || this.dismissing.has(requestId) }));
+  }
+  private forgetDelivery(route: string, requestId: string) {
+    if (this.pending.get(route) !== requestId) return false;
+    this.pending.delete(route);
+    try { this.savePending(); } catch (error) { this.pending.set(route, requestId); throw error; }
+    this.pendingValues.delete(route);
+    return true;
+  }
+  allowAnotherSend({ route, requestId }: PendingDelivery) {
+    if (!this.busyRequests.has(requestId) && !this.dismissing.has(requestId)) this.forgetDelivery(route, requestId);
+  }
+  onDismissedAttentionDelivery(callback: (source: string, id: string) => void) {
+    this.dismissedAttention.add(callback); return () => { this.dismissedAttention.delete(callback); };
+  }
+  onDismissedInstanceDelivery(callback: (target: CodexInstanceTarget) => void) {
+    this.dismissedInstances.add(callback); return () => { this.dismissedInstances.delete(callback); };
+  }
+  async dismissDelivery({ route, requestId, target }: PendingDelivery) {
+    if (this.pending.get(route) !== requestId || this.busyRequests.has(requestId) || this.dismissing.has(requestId)) return;
+    this.dismissing.add(requestId);
+    this.deliveryChanged();
+    try {
+      if (target?.kind === "attention" && target.action !== "approvals") {
+        const snapshot = await this.getAttention();
+        if (snapshot.error) throw new Error(snapshot.error);
+        const item = snapshot.items.find(item => item.source === target.source && item.id === target.id);
+        if (item?.state === "pending" && !item.approval) await this.setAttentionState(target.source, target.id, "done");
+      }
+      if (!this.forgetDelivery(route, requestId)) return;
+      if (target?.kind === "attention") this.dismissedAttention.forEach(close => close(target.source, target.id));
+      if (target?.kind === "instance") this.dismissedInstances.forEach(close => close(target.instance));
+    } finally { this.dismissing.delete(requestId); this.deliveryChanged(); }
+  }
   async checkDeliveries() {
     if (this.checking) return this.checking;
     this.checking = (async () => {
-      for (const [route, id] of this.pending) {
-        const receipt = await this.request<Receipt>(`/api/requests/${id}`);
-        if (receipt.state === "succeeded" || receipt.state === "rejected") {
-          this.pending.delete(route);
-          const match = /^\/api\/attention\/([^/]+)\/([^/]+)\/(messages|answers|approvals)$/.exec(route);
-          if (receipt.state === "succeeded" && match) this.recovered.forEach(callback => callback({ source: decodeURIComponent(match[1]), id: decodeURIComponent(match[2]), action: match[3] as "messages" | "answers" | "approvals" }));
-          const instance = /^\/api\/codex-instances\/([1-9]\d*)\/([^/]+)\/messages$/.exec(route);
-          if (receipt.state === "succeeded" && instance) this.recoveredInstances.forEach(callback => callback({ target: {
-            codexPid: Number(instance[1]), codexStartedAt: decodeURIComponent(instance[2]),
-          }, receipt: receipt.result, conversationId: this.pendingValues.get(route)?.conversationId,
-            message: this.pendingValues.get(route)?.message, options: this.pendingValues.get(route)?.options }));
-          this.pendingValues.delete(route);
+      let failure: unknown;
+      for (const { route, requestId: id, target } of this.pendingDeliveries) {
+        let receipt: Receipt;
+        try { receipt = await this.request<Receipt>(`/api/requests/${encodeURIComponent(id)}`); }
+        catch (error) { if (this.pending.get(route) === id) failure = error; continue; }
+        if (!this.dismissing.has(id) && (receipt.state === "succeeded" || receipt.state === "rejected")) {
+          const value = this.pendingValues.get(route);
+          if (!this.forgetDelivery(route, id) || receipt.state !== "succeeded") continue;
+          if (target?.kind === "attention") this.recovered.forEach(callback => callback({ source: target.source, id: target.id, action: target.action }));
+          if (target?.kind === "instance") this.recoveredInstances.forEach(callback => callback({ target: target.instance, receipt: receipt.result,
+            conversationId: value?.conversationId, message: value?.message, options: value?.options }));
         }
       }
-      this.savePending(); await this.refresh();
+      await this.refresh();
+      if (failure) throw failure;
     })();
     try { await this.checking; } finally { this.checking = undefined; }
   }
-  allowAnotherSend() { this.pending.clear(); this.pendingValues.clear(); this.savePending(); }
   async goToAttention() { throw new Error("Desktop navigation is unavailable on the phone"); }
   async setAttentionDestination(_source: string, _id: string, _destination: Destination) { throw new Error("Edit destinations on the desktop"); }
   async listWindows() { return []; }

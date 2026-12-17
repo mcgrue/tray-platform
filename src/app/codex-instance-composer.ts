@@ -1,3 +1,4 @@
+import { instanceKey } from "../shared/agents";
 import { CodexInstance, CodexInstanceConversation, CodexInstancesBridge, CodexInstancesSnapshot } from "../shared/codex-instances";
 import { CodexMessageReceipt, MAX_CODEX_MESSAGE_LENGTH } from "../shared/codex-message";
 import { sameMessageDraft } from "../shared/codex-attachments";
@@ -11,8 +12,8 @@ interface Draft {
   loading: boolean; sending: boolean; sendRevision: number; available: boolean; loaded: boolean; selectionMissing: boolean; status: string; error: string;
   options?: CodexTurnOptions; settings?: CodexTurnSettings; settingsRevision: number;
 }
-const identity = (row: CodexInstance) => JSON.stringify([row.codexPid, row.codexStartedAt]);
-const target = (row: CodexInstance) => ({ codexPid: row.codexPid, codexStartedAt: row.codexStartedAt });
+const identity = (row: CodexInstance) => instanceKey(row);
+const target = (row: CodexInstance) => ({ ...(row.agentId ? { agentId: row.agentId } : {}), codexPid: row.codexPid, codexStartedAt: row.codexStartedAt });
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
   .replace(/^Error invoking remote method 'codex-instance-(?:conversations|message)': (?:Error: )?/, "");
 
@@ -48,7 +49,7 @@ export function mountCodexInstanceComposer(root: HTMLElement, bridge: CodexInsta
   const attachmentUI = mountCodexAttachmentsUI(attachmentRoot, form, bridge, () => active?.attachments, refreshUI);
   actions.insertBefore(attachmentUI.button, send);
   const unsubscribeRecovered = bridge.onRecoveredCodexInstanceMessage?.(delivery => {
-    const draft = drafts.get(JSON.stringify([delivery.target.codexPid, delivery.target.codexStartedAt]));
+    const draft = drafts.get(instanceKey(delivery.target));
     if (!draft || disposed) return;
     draft.sendRevision++; draft.sending = false;
     if (delivery.message !== undefined && sameMessageDraft(delivery.message, attachmentMessage(draft.text, draft.attachments)) &&
@@ -182,13 +183,16 @@ export function mountCodexInstanceComposer(root: HTMLElement, bridge: CodexInsta
   refresh.addEventListener("click", () => { if (active) void load(active); });
   close.addEventListener("click", () => { root.hidden = true; });
   return {
+    closeInstance(key: string) {
+      if (active && identity(active.instance) === key) root.hidden = true;
+    },
     open(instance: CodexInstance) {
       if (disposed) return;
       const id = identity(instance);
       let draft = drafts.get(id);
       if (!draft) { draft = { instance, conversations: [], conversationId: "", text: "", attachments: newAttachmentDraft(), loading: false, sending: false, sendRevision: 0,
         available: true, loaded: false, selectionMissing: false, status: "", error: "", settingsRevision: 0 }; drafts.set(id, draft); }
-      draft.instance = instance; draft.available = true; active = draft;
+      draft.instance = instance; draft.available = !instance.offline; active = draft;
       root.hidden = false; input.value = draft.text; controls.setDraft(draft.options); controls.setSettings(draft.settings);
       renderChoices(); refreshUI();
       root.scrollIntoView({ block: "nearest" }); input.focus();
@@ -197,7 +201,7 @@ export function mountCodexInstanceComposer(root: HTMLElement, bridge: CodexInsta
     update(snapshot: CodexInstancesSnapshot) {
       for (const [id, draft] of drafts) {
         const instance = snapshot.instances.find(row => identity(row) === id);
-        draft.available = !!instance; if (instance) draft.instance = instance;
+        draft.available = !!instance && !instance.offline; if (instance) draft.instance = instance;
       }
       refreshUI();
     },

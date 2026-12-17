@@ -69,6 +69,7 @@ export class CodexActivity {
     createClient?: CreateClient;
     now?: () => number;
     snapshotTimeoutMs?: number;
+    streamVersions?: readonly number[];
     verifyProcesses?: (instances: CodexInstance[]) => Promise<boolean>;
   } = {}) {}
 
@@ -141,7 +142,7 @@ export class CodexActivity {
         const request = pending.get(conversationId);
         if (!request || request.owner !== message.sourceClientId) return;
         // Keep waiting: a supported snapshot may follow an unrelated-version broadcast.
-        if (message.version !== 11) { request.reason = "unsupported-protocol"; return; }
+        if (!(this.options.streamVersions || [11]).includes(message.version ?? -1)) { request.reason = "unsupported-protocol"; return; }
         if (change?.type !== "snapshot") return;
         const state = change.conversationState;
         if (state?.id !== conversationId || (state.hostId !== undefined && state.hostId !== "local")) return;

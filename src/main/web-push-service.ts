@@ -1,3 +1,4 @@
+import { agentSource } from "../shared/agents";
 import { createHash } from "crypto";
 import { AttentionItem, AttentionSnapshot } from "../shared/attention";
 import { AttentionError } from "./attention-service";
@@ -99,7 +100,8 @@ export class WebPushService {
     });
     const url = `/#item=${encodeURIComponent(JSON.stringify([item.source, item.id]))}`;
     const project = (item.project || "").split(/[\\/]/).filter(Boolean).pop();
-    const payload = { title: item.title.slice(0, 160), body: project || "Tray Platform needs attention", tag: key, url };
+    const peer = agentSource(item.source);
+    const payload = { title: (peer ? peer.agentId + " / " + item.title : item.title).slice(0, 160), body: project || "Tray Platform needs attention", tag: key, url };
     await Promise.all(devices.map(async device => {
       for (let attempt = 0; attempt < 3 && !this.stopped; attempt++) {
         const current = this.latest.items.find(value => this.key(value) === key);

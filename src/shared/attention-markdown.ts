@@ -20,8 +20,8 @@ markdown.renderer.rules.link_open = (tokens, index, options, env: AttentionMarkd
 };
 markdown.renderer.rules.image = (tokens, index, options, env: AttentionMarkdownOptions, renderer) => {
   const token = tokens[index], alt = renderer.renderInlineAsText(token.children || [], options, env);
-  const link = env?.localImage && localImageLink(token.attrGet("src") || "");
-  if (!link) return markdown.utils.escapeHtml(alt);
+  const link = localImageLink(token.attrGet("src") || "");
+  if (!link || !env?.localImage) return markdown.utils.escapeHtml(alt);
   const src = env.localImage(localFileHref(link));
   return `<img class="attention-image" src="${markdown.utils.escapeHtml(src)}" alt="${markdown.utils.escapeHtml(alt)}">`;
 };

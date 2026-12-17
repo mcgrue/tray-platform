@@ -216,3 +216,5 @@ tbody tr:hover td[data-instance-actions] { background: var(--accent); }
 [data-attachment-back]:hover:not(:disabled) { background: #451a1a; color: #fca5a5; border-color: #f87171; }
 [data-attachment-remove] { right: 64px; }
 [data-attachment-remove]:hover:not(:disabled) { background: var(--destructive); color: white; }
+
+[data-attention-key] fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }

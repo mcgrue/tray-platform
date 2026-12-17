@@ -563,8 +563,11 @@ the desktop app is stopped. Use **Disable on this phone** to unsubscribe.
 The app caches only its offline screen, styles, and icons. It does not cache
 questions or queue instructions for later. Live snapshots preserve drafts.
 Unknown sends remain locked to their request ID across reconnect/reload. **Check
-delivery** reconciles the desktop's durable receipt; only use **I checked Codex;
-allow another send** after inspecting the conversation. Confirmed receipts remain
+delivery** reconciles the desktop's durable receipts. Each unconfirmed send lists
+its target. **Dismiss** clears that send and closes its card. Pending inbox items
+move to Done, while approval cards collapse and keep their approval state.
+**Allow another send** unlocks just that target after you check the conversation.
+Confirmed receipts remain
 for seven days; old request IDs cannot be admitted again. Service worker updates
 wait for existing windows to close, preserving active drafts.
 
@@ -624,3 +627,20 @@ an attention item keeps its notes, and the chooser displays its resume context.
 Bookmarks persist separately in `bookmarks.json` under the same user-data
 directory. Run `yarn electron dev-infrastructure/smoke-bookmarks.cjs` after
 building for isolated capture, notes, API, and restart acceptance checks.
+
+## Ubuntu WSL control-plane pilot
+
+The Windows Tray runs the hub. Its existing tailnet-only HTTPS listener serves both the PWA and the paired agent. Each Ubuntu user agent runs under systemd, uses the local VS Code Codex socket, and accepts Codex hooks on Ubuntu loopback port 22324. Windows hooks keep using 22222.
+
+Build with `yarn pre-build`. From the hub checkout, run the following with the installed Linux Node 20+ executable. Restart Tray to load a new hub build.
+
+```powershell
+node dev-infrastructure/pair-wsl-agent.cjs Ubuntu ubuntu-wsl /home/grue/.nvm/versions/node/v22.14.0/bin/node
+```
+
+Re-running this command updates the service and hooks and retains the existing identity. Review the four hooks in the **Ubuntu** Codex profile using `/hooks`. Existing VS Code windows load new hook definitions after a window reload. Keep the window open until active work and drafts have been saved.
+
+- Check the service with `wsl -d Ubuntu -- systemctl --user status tray-platform-agent`. Its logs are available with `journalctl --user -u tray-platform-agent` inside Ubuntu.
+- The hub labels Ubuntu instances and inbox entries with `ubuntu-wsl`. Instance commands and files resolve on Ubuntu. Project selection uses the live process's open Codex rollout headers. Multiple distinct project roots or missing evidence leave the workspace unavailable.
+- Pending observations survive a hub outage. Interrupted mutations retain their receipt ID and require checking delivery before resending. Hub receipts are under `agents/receipts/<agent-id>` in Tray user data.
+- To revoke the credential, append `--revoke` to the pairing command. To pause the Ubuntu service, run `systemctl --user stop tray-platform-agent` in Ubuntu.

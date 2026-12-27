@@ -1,6 +1,7 @@
 // After yarn pre-build: electron dev-infrastructure/smoke-codex-messages.cjs
-// Set CODEX_CLI to the extension-bundled runtime. Retains isolated evidence.
+// Set CODEX_CLI to the extension-bundled runtime.
 // Uses a fixture extension router and real Codex app-server; never sends to a live conversation.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path"), net = require("net");
 const { app } = require("electron");

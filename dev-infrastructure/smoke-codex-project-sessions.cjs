@@ -1,5 +1,6 @@
 // Real installed runtime, isolated config/history and deterministic local inference.
 // No credentials, live conversation messages, or project file changes.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "tray-project-runtime-"));
 console.log("Project runtime evidence:", root);

@@ -1,4 +1,5 @@
 // Run after yarn pre-build: electron dev-infrastructure/smoke-navigation.cjs
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path");
 const { app, shell, globalShortcut } = require("electron");

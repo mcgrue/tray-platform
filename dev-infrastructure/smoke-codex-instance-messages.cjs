@@ -1,4 +1,5 @@
 // Real Electron/preload/composer/service path; all Codex delivery is an isolated fixture.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path");
 const { app } = require("electron");
 require("./smoke-environment.cjs");

@@ -1,6 +1,7 @@
 // Run after yarn pre-build: electron dev-infrastructure/smoke-navigation-progress.cjs
 // Exercises real renderer/IPC progress with controlled scan/activation delays.
 // Uses retained isolated data and never focuses another application.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path");
 const { app } = require("electron");

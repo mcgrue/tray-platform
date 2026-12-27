@@ -1,6 +1,7 @@
 // After yarn pre-build; set CODEX_CLI to the installed extension's codex.exe.
 // Isolated Electron UI, private IPC router, deterministic local Codex provider.
-// Retains evidence. Does not send to or alter existing Codex conversations.
+// Does not send to or alter existing Codex conversations.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path"), net = require("net");
 const { createHash } = require("crypto");

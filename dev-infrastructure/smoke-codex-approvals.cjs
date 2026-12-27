@@ -1,5 +1,6 @@
 // Real desktop IPC and phone HTTP renderers share isolated approval callbacks.
 // No live Codex operation is requested or approved.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { app, BrowserWindow } = require("electron");
 require("./smoke-environment.cjs");

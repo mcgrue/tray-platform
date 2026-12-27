@@ -1,5 +1,6 @@
 // Renderer protocol and draft/deep-link smoke in Chromium. Android notification
 // activation and Firefox's choice of standalone/task remain physical-device checks.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { app, BrowserWindow } = require("electron");
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tray-notification-click-"));

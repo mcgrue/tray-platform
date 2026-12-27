@@ -1,5 +1,6 @@
 // Run after yarn pre-build: electron dev-infrastructure/smoke-inbox.cjs
 // Uses isolated, retained user data and does not activate other applications.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs");
 const os = require("os");

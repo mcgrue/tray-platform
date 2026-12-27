@@ -1,4 +1,5 @@
 // Real desktop/phone question UI and identity checks; delivery is isolated locally.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { createHash } = require("crypto");
 const { app, BrowserWindow } = require("electron");

@@ -1,5 +1,6 @@
 // CODEX_CLI=/path/to/codex.exe node dev-infrastructure/smoke-codex-completion-filter.cjs
-// Real hooks, local deterministic responses, isolated Codex home; retains evidence.
+// Real hooks, local deterministic responses, isolated Codex home.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), readline = require("readline");
 const { spawn } = require("child_process");

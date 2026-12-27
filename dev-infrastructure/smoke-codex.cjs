@@ -1,4 +1,5 @@
 // CODEX_CLI=/path/to/extension/codex.exe electron dev-infrastructure/smoke-codex.cjs
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs");
 const path = require("path");

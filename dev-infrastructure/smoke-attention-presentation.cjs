@@ -1,6 +1,7 @@
 // Windows: electron dev-infrastructure/smoke-attention-presentation.cjs
 // Exercises pending titlebar/tray signals, real native visibility and foreground preservation.
 // Uses retained isolated data. After startup, notifications never call show(), focus(), or restore().
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { app } = require("electron");

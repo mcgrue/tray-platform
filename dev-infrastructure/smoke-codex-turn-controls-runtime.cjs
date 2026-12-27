@@ -1,4 +1,5 @@
 // Installed Codex app-server with a local response fixture; no live conversation or inference.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path");
 const { createMessageRuntime } = require("./codex-message-runtime.cjs");
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tray-turn-runtime-"));

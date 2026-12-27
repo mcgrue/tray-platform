@@ -5,6 +5,7 @@ import { attachmentMessage, mountCodexAttachmentsUI, newAttachmentDraft } from "
 import { createCodexMessageInput } from "./codex-message-input";
 import { CodexTurnOptions, CodexTurnSettings } from "../shared/codex-turn-controls";
 import { mountCodexTurnControls } from "./codex-turn-controls-ui";
+import { mountDraft } from "./codex-drafts";
 import { mountQueue } from "./codex-queue-ui";
 
 const MONITOR_PR_CI_MESSAGE = "Monitor the PR's CI run on a 4 minute poll - if red, fix it; if green merge it";
@@ -19,6 +20,7 @@ interface MessageUIOptions {
 /** Kept mounted across inbox snapshots so incoming notifications cannot erase a draft. */
 export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, initial: AttentionItem, options: MessageUIOptions = {}) {
   let item = initial, sending = false, disposed = false;
+  let attemptedVersion: number | undefined;
   let attemptedItem: AttentionItem | undefined;
   let attemptedMessage: CodexMessageDraft | undefined;
   let attemptedFromDraft = false;
@@ -72,15 +74,34 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
   form.append(actions, status, error);
   editor.appendChild(form);
   root.appendChild(editor);
-  const attachmentUI = mountCodexAttachmentsUI(attachmentRoot, form, bridge, () => attachments, refresh);
+  const draftKey = (card: AttentionItem) => {
+    const session = attentionCodexSession(card);
+    return session && !card.approval ? "inbox:" + JSON.stringify([card.source, card.id, session]) : undefined;
+  };
+  function bindDraft() {
+    return mountDraft(form, bridge, draftKey(item), {
+      read: () => ({ text: input.value, attachments: !!attachments.files.length }),
+      protected: () => sending || !!attachments.files.length || !!controls.getDraft(),
+      restore(value) { input.value = value?.text ?? ""; attachments.files = []; controls.setDraft(undefined); },
+      refresh,
+    });
+  }
+  let sync = bindDraft();
+  const attachmentUI = mountCodexAttachmentsUI(attachmentRoot, form, bridge, () => attachments, () => {
+    if (!sending) sync?.edit();
+    refresh();
+  });
   actions.prepend(attachmentUI.button);
   const queue = mountQueue(actions, bridge, {
     target: () => item.source === "codex" && item.codexSessionId && item.project && !item.approval
       ? { kind: "inbox", id: item.id, updatedAt: item.updatedAt, sessionId: item.codexSessionId } : undefined,
     clearOverrides: () => controls.setDraft(undefined),
     draft: () => ({ text: input.value, plain: !attachments.files.length && !controls.getDraft(), overrides: !!controls.getDraft(),
-      blocked: sending || !!bridge.isAttentionMessagePending?.(item.source, item.id) }),
-    confirmed: () => { input.value = ""; error.textContent = ""; status.textContent = ""; },
+      blocked: sending || !!sync?.blocked() || !!bridge.isAttentionMessagePending?.(item.source, item.id) }),
+    capture: () => sync?.capture(),
+    confirmed: version => {
+      if (!sync || sync.confirmed(version)) { input.value = ""; error.textContent = ""; status.textContent = ""; }
+    },
     refresh,
   });
 
@@ -95,7 +116,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
     if (monitorPrCi) monitorPrCi.hidden = queued;
     if (hint) hint.hidden = queued;
     controlsRoot.hidden = queued && !controls.getDraft();
-    send.disabled = queued || blocked || (!input.value.trim() && !attachments.files.length);
+    send.disabled = queued || blocked || !!sync?.blocked() || (!input.value.trim() && !attachments.files.length);
     if (controls.getDraft() && !controls.canSend()) send.disabled = true;
     if (monitorPrCi) monitorPrCi.disabled = queued || blocked || (!!controls.getDraft() && !controls.canSend());
     attachmentUI.refresh((queued && !attachments.files.length) || sending || !session);
@@ -112,6 +133,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
       (preset === undefined ? send.matches(":disabled") : monitorPrCi?.matches(":disabled"))) return;
     const message = preset === undefined ? attachmentMessage(input.value, attachments) : preset;
     const turnOptions = controls.getDraft();
+    attemptedVersion = sync?.capture();
     attemptedItem = item;
     attemptedMessage = message;
     attemptedFromDraft = preset === undefined;
@@ -131,7 +153,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
         options.onUnconfirmed?.(true);
         return;
       }
-      if (preset === undefined) { input.value = ""; attachments.files = []; }
+      if (preset === undefined && (!sync || sync.confirmed(attemptedVersion))) { input.value = ""; attachments.files = []; }
       controls.setDraft(undefined);
       void loadSettings();
       status.textContent = receipt.delivery === "steered" ? "Sent to the active Codex turn." : "Sent to Codex as a follow-up.";
@@ -161,7 +183,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
     controls.setSettings(settings);
     refresh();
   }
-  input.element.addEventListener("input", refresh);
+  input.element.addEventListener("input", () => { sync?.edit(); refresh(); });
   let composing = false;
   input.element.addEventListener("compositionstart", () => { composing = true; });
   input.element.addEventListener("compositionend", () => { composing = false; });
@@ -195,7 +217,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
       return;
     }
     if (attemptedFromDraft && sameMessageDraft(attemptedMessage, attachmentMessage(input.value, attachments)) &&
-      JSON.stringify(attemptedOptions || {}) === JSON.stringify(controls.getDraft() || {})) {
+      JSON.stringify(attemptedOptions || {}) === JSON.stringify(controls.getDraft() || {}) && (!sync || sync.confirmed(attemptedVersion))) {
       input.value = ""; attachments.files = []; controls.setDraft(undefined);
     }
     void loadSettings();
@@ -207,6 +229,17 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
   refresh();
   void loadSettings();
   input.element.addEventListener("focus", () => queue.retry());
-  return { update(next: AttentionItem) { item = next; refresh(); }, refreshQueue: queue.inventoryChanged,
-    dispose() { disposed = true; queue.dispose(); recovered?.(); attachmentUI.dispose(); controls.dispose(); input.dispose(); } };
+  return { update(next: AttentionItem) {
+      if (draftKey(item) !== draftKey(next)) {
+        sync?.dispose(); input.value = ""; attachments.files = []; controls.setDraft(undefined);
+        attemptedItem = undefined; attemptedFromDraft = false; attemptedVersion = undefined;
+        item = next; sync = bindDraft(); void loadSettings();
+      } else {
+        item = next;
+        // The first snapshot can beat the session capability response.
+        if (!sync && bridge.draftSyncAvailable) sync = bindDraft();
+      }
+      refresh();
+    }, refreshQueue: queue.inventoryChanged,
+    dispose() { disposed = true; sync?.dispose(); queue.dispose(); recovered?.(); attachmentUI.dispose(); controls.dispose(); input.dispose(); } };
 }

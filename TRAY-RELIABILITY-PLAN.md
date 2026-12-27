@@ -5,10 +5,10 @@ locally on user request; other items remain recommendations.
 Conversation history/live output and inbox search/project filters remain in
 `TRAY-FEATURE-NEXT-STEPS-PLAN.md`; the candidates below add to that backlog.
 
-## 1. Recover unsent drafts
+## 1. Recover unsent drafts (implemented)
 
-Current composers preserve drafts in memory, but reloads and app exits lose them
-(`src/app/codex-message-ui.ts`, `src/app/codex-instance-composer.ts`, README).
+Desktop and phone share unsent message text by card or project. See the README
+for conflict handling, attachment reminders and the draft owner setting.
 
 - Persist text and destination by project/conversation or attention-item identity.
 - Restore after app restart or phone page reload. Require destination revalidation
@@ -76,13 +76,13 @@ was found in this checkout.
 
 These choices are deferred until a feature is selected for implementation.
 
-- Draft recovery: device-local text only first, or cross-device recovery too?
+- Resolved by the user. Sync desktop and phone text and remind users to reselect attachments.
 - Needs me: additional view, or the default landing view?
 - Active-session quit: cancel-or-quit prompt, or also wait for sessions to finish?
 - Attachment storage: usage/inspection first, or include confirmed cleanup?
 
 ## Suggested sequence
 
-Draft recovery, Needs me, interrupted-work recovery, activity diagnostics, then
+Needs me, interrupted-work recovery, activity diagnostics, then
 attachment storage management. Add focused tests and desktop/PWA smokes for each
 implemented feature; obtain approval before changing pre-existing tests.

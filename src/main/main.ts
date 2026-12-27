@@ -32,6 +32,7 @@ import { attentionOperations } from "./attention-operations";
 import { startAttentionWeb } from "./attention-web";
 import { CodexInstanceMessages } from "./codex-instance-messages";
 import { CodexProjectSessions } from "./codex-project-sessions";
+import { CodexDrafts } from "./codex-drafts";
 import { CodexFollowUps } from "./codex-follow-ups";
 import { createCodexCompletionResume } from "./codex-completion-resume";
 import { CodexApprovalService } from "./codex-approval-service";
@@ -125,6 +126,11 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     });
   const codexInstanceMessages = new CodexInstanceMessages({ inventory: codexInstances, messages: codexMessages, projects: codexProjects,
     verifyProcesses: identities => desktop.areProcessesRunning(identities) });
+  const drafts = new CodexDrafts(path.join(app.getPath("userData"), "codex-drafts.json"));
+  await drafts.initialize().catch(() => console.error("Cannot load codex-drafts.json. Draft sync disabled."));
+  const unsubscribeDrafts = drafts.onChanged(() => {
+    if (rendererReady && !mainWindow.isDestroyed()) mainWindow.webContents.send("codex-drafts-changed");
+  });
   const followUps = new CodexFollowUps(path.join(app.getPath("userData"), "codex-queue.json"), {
     projects: codexProjects, attention, instances: () => codexInstances.list().instances, messages: codexInstanceMessages,
     direct: id => codexMessages.directAvailable(id),
@@ -256,6 +262,8 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
       throw new Error("Questions must be answered from the attention inbox.");
     }
   };
+  ipcMain.handle("codex-drafts", event => { requireInbox(event); return drafts.list(); });
+  ipcMain.handle("codex-draft-save", (event, edit) => { requireInbox(event); return drafts.save(edit); });
   ipcMain.handle("codex-follow-up", (event, request) => {
     requireInbox(event); return followUps.handle("desktop", request);
   });
@@ -361,7 +369,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     sayWords: (text) => sendAudio("say-words", text),
   });
   const web = await startAttentionWeb(app.getPath("userData"), path.join(__dirname, "../web"), attention, operations,
-    { instances: codexInstances, messages: codexInstanceMessages, followUps }, codexAttachments)
+    { instances: codexInstances, messages: codexInstanceMessages, followUps, drafts }, codexAttachments)
     .catch(error => { console.error("Attention PWA unavailable:", error.message); return undefined; });
   // Subscribe the push service before the first health incident is published.
   hookHealth?.start();
@@ -372,6 +380,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     unsubscribeShortcuts();
     unsubscribeBookmarks();
     unsubscribeCodex();
+    unsubscribeDrafts();
     hookHealth?.close();
     followUps.close();
     codexInstances.close();
@@ -388,7 +397,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     server.close();
     web?.close();
   });
-  return { attention, desktop, mainWindow, tray, server, shortcuts, navigatePending, bookmarks, captureBookmarks, codexInstances, codexMessages, codexInstanceMessages, codexProjects, codexApprovals, codexAttachments, followUps };
+  return { attention, desktop, mainWindow, tray, server, shortcuts, navigatePending, bookmarks, captureBookmarks, codexInstances, codexMessages, codexInstanceMessages, codexProjects, codexApprovals, codexAttachments, followUps, drafts };
 }) : Promise.resolve(undefined);
 
 applicationReady.catch((error) => {

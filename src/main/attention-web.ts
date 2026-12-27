@@ -16,12 +16,13 @@ import { MAX_CODEX_UPLOAD_BODY } from "../shared/codex-attachments";
 import { CodexTurnOptions } from "../shared/codex-turn-controls";
 
 export interface WebCodexInstances {
+  drafts?: import("./codex-drafts").CodexDrafts;
   followUps?: Pick<import("./codex-follow-ups").CodexFollowUps, "handle">;
   instances: Pick<CodexInstanceService, "list" | "refresh" | "onChanged">;
   messages: Pick<CodexInstanceMessages, "conversations" | "send"> & Partial<Pick<CodexInstanceMessages, "turnSettings">>;
 }
 
-export interface AttentionWebConfig { origin: string; allowedUsers: string[]; port: number; }
+export interface AttentionWebConfig { origin: string; allowedUsers: string[]; port: number; draftUser?: string; }
 export function validateWebConfig(value: any): AttentionWebConfig {
   let origin: URL;
   try { origin = new URL(value?.origin); } catch { throw new Error("Web config requires an HTTPS origin"); }
@@ -30,7 +31,10 @@ export function validateWebConfig(value: any): AttentionWebConfig {
     typeof user !== "string" || !user.trim() || user.length > 200 || /[^\x21-\x7e]/.test(user))) throw new Error("Web config requires explicit Tailscale login names");
   const port = value.port ?? 22223;
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 22222) throw new Error("Invalid web port");
-  return { origin: origin.origin, allowedUsers: value.allowedUsers, port };
+  if (value.draftUser !== undefined && !value.allowedUsers.includes(value.draftUser))
+    throw new Error("Draft owner must be an allowed Tailscale login");
+  return { origin: origin.origin, allowedUsers: value.allowedUsers, port,
+    ...(value.draftUser && { draftUser: value.draftUser }) };
 }
 
 const assetTypes: Record<string, string> = {
@@ -73,6 +77,11 @@ export function createAttentionWeb(options: {
   };
   const writeSnapshot = (res: ServerResponse) => writeEvent(res, "attention", attention.listForDisplay());
   const unsubscribe = attention.onChanged(() => streams.forEach(writeSnapshot));
+  // Unsent text belongs to the desktop owner. Never broadcast it with the inbox.
+  const draftUser = config.draftUser ?? (config.allowedUsers.length === 1 ? config.allowedUsers[0] : undefined);
+  const draftStreams = new Set<ServerResponse>();
+  const unsubscribeDrafts = options.codex?.drafts?.onChanged(() =>
+    draftStreams.forEach(res => writeEvent(res, "codex-drafts-changed", {})));
   const unsubscribeInstances = options.codex?.instances.onChanged(snapshot => streams.forEach(res => writeEvent(res, "codex-instances", snapshot)));
   const heartbeat = setInterval(() => streams.forEach(res => {
     if (res.writableLength > 1024 * 1024) res.destroy(); else res.write(": heartbeat\n\n");
@@ -94,13 +103,23 @@ export function createAttentionWeb(options: {
         const bytes = await fs.readFile(path.join(options.assets, file));
         res.writeHead(200, { "Content-Type": assetTypes[pathname], "Cache-Control": "no-store" }); res.end(bytes); return;
       }
-      if (req.method === "GET" && pathname === "/api/session") { sendJson(res, 200, { csrf: csrf(user) }); return; }
+      if (req.method === "GET" && pathname === "/api/session") { sendJson(res, 200, { csrf: csrf(user), draftSync: !!options.codex?.drafts && user === draftUser }); return; }
       if (req.method === "GET" && pathname === "/api/attention") { sendJson(res, 200, attention.listForDisplay()); return; }
       if (req.method === "GET" && pathname === "/api/events") {
         if (streams.size >= 20) throw new AttentionError("Too many open panes", 429);
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+        if (draftUser === user) {
+          draftStreams.add(res);
+          res.on("close", () => draftStreams.delete(res));
+        }
         streams.add(res); res.on("close", () => streams.delete(res)); writeSnapshot(res);
         if (options.codex) writeEvent(res, "codex-instances", options.codex.instances.list());
+        return;
+      }
+      if (pathname === "/api/codex-drafts") {
+        if (user !== draftUser || !options.codex?.drafts) throw new AttentionError("Draft sync unavailable for this login", 404);
+        const drafts = options.codex.drafts;
+        sendJson(res, 200, req.method === "GET" ? drafts.list() : await drafts.save(await readJson(req, 160 * 1024)));
         return;
       }
       if (req.method === "POST" && pathname === "/api/codex-follow-up" && options.codex?.followUps) {
@@ -187,7 +206,7 @@ export function createAttentionWeb(options: {
       else res.destroy();
     }
   })(); });
-  server.on("close", () => { clearInterval(heartbeat); unsubscribe(); unsubscribeInstances?.(); });
+  server.on("close", () => { clearInterval(heartbeat); unsubscribe(); unsubscribeInstances?.(); unsubscribeDrafts?.(); });
   return { server, close() { streams.forEach(res => res.end()); server.close(); } };
 }
 

@@ -5,6 +5,7 @@ const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), readline = require("readline");
 const { spawn } = require("child_process");
 const { install } = require("../integrations/codex/install.cjs");
+const { trustFixtureHooks } = require("./codex-fixture-hooks.cjs");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "tray-completion-filter-"));
 const home = path.join(root, "home"), cwd = path.join(root, "project");
 fs.mkdirSync(home); fs.mkdirSync(cwd);
@@ -44,9 +45,10 @@ async function main() {
     'fs.writeFileSync(file + ".result", JSON.stringify({ status: result.status, stderr: result.stderr?.toString() }));',
   ].join("\n"));
   const quote = value => "'" + value.replace(/'/g, "''") + "'";
-  fs.writeFileSync(installed.hooksPath, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command",
-    command: quote(process.execPath) + " " + quote(recorder),
-    command_windows: "& " + quote(process.execPath) + " " + quote(recorder), async: true, timeout: 10,
+  const command = quote(process.execPath) + " " + quote(recorder);
+  const commandWindows = "& " + command;
+  fs.writeFileSync(installed.hooksPath, JSON.stringify({ hooks: { Stop: [{ hooks: [{
+    type: "command", command, command_windows: commandWindows, async: true, timeout: 10,
   }] }] } }));
   let count = 0;
   provider = http.createServer(async (req, res) => {
@@ -84,9 +86,7 @@ async function main() {
   });
   await rpc("initialize", { clientInfo: { name: "tray_completion_filter_smoke", version: "1.0" }, capabilities: { experimentalApi: true } });
   send({ method: "initialized", params: {} });
-  const hooks = (await rpc("hooks/list", { cwds: [cwd] })).data.flatMap(entry => entry.hooks);
-  assert.equal(hooks.length, 1);
-  await rpc("config/value/write", { filePath: configFile, keyPath: "hooks.state." + JSON.stringify(hooks[0].key) + ".trusted_hash", value: hooks[0].currentHash, mergeStrategy: "upsert" });
+  await trustFixtureHooks(rpc, cwd, installed, { command, commandWindows });
   const observations = [];
   for (const ephemeral of [true, false]) {
     const started = await rpc("thread/start", { cwd, model: "gpt-6.1-sol", modelProvider: "fixture", approvalPolicy: "never", sandbox: "read-only", ephemeral,

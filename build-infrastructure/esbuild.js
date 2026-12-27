@@ -53,6 +53,17 @@ esbuild.build({
       outfile: "dist/main/index.js",
       external: ["electron"],
       plugins: [
+        { name: "hook-health", setup(build) {
+          build.onEnd(result => {
+            if (result.errors.length) return;
+            const directory = path.resolve("integrations/codex");
+            const probe = path.join(directory, "hook-health.cjs");
+            const hashes = require(probe).hashes(directory);
+            // Ship the identical standalone probe to Electron and Ubuntu over stdin.
+            fs.writeFileSync("dist/main/hook-probe.cjs", fs.readFileSync(probe, "utf8") +
+              "\nconst expectedScripts = " + JSON.stringify(hashes) + ";\n");
+          });
+        } },
         pluginCopy.copy({
           // this is equal to process.cwd(), which means we use cwd path as base path to resolve `to` path
           // if not specified, this plugin uses ESBuild.build outdir/outfile options as base path.

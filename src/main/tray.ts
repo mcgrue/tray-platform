@@ -25,7 +25,8 @@ export function trayAlertImages() {
 	};
 }
 
-export function setupTray(options: { showInbox: () => void; navigate: () => void; capture: () => void; quit: () => void }): Electron.CrossProcessExports.Tray | null {
+export function setupTray(options: { showInbox: () => void; navigate: () => void; capture: () => void; quit: () => void;
+	checkHooks?: (repair: boolean) => void }): Electron.CrossProcessExports.Tray | null {
 	try {
 		const appIcon = new Tray(trayIconPath);
 
@@ -39,6 +40,10 @@ export function setupTray(options: { showInbox: () => void; navigate: () => void
 			{ label: "Open attention inbox", click: options.showInbox },
 			{ label: "Take me there", click: options.navigate },
 			{ label: "Capture context bookmark", click: options.capture },
+			...(options.checkHooks ? [
+				{ label: "Check Codex hooks", click: () => options.checkHooks?.(false) },
+				{ label: "Restore trust for verified Tray hooks", click: () => options.checkHooks?.(true) },
+			] : []),
 			{ type: "separator" },
 			{
 				label: app.name,

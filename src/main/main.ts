@@ -1,4 +1,5 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, shell, nativeImage } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell, nativeImage } from "electron";
+import { HookHealthMonitor } from "./hook-health";
 import path from "path";
 import { createHash } from "crypto";
 import { AttentionService } from "./attention-service";
@@ -174,7 +175,14 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     { key: "navigate", defaultAccelerator: "Ctrl+Alt+Space", onInvoke: () => { void navigatePending(); } },
     { key: "capture", defaultAccelerator: "Ctrl+Alt+B", onInvoke: () => { void captureBookmarks(); } },
   ]);
-  const tray = setupTray({ showInbox, navigate: () => { void navigatePending(); }, capture: () => { void captureBookmarks(); }, quit: () => app.quit() });
+  const hookHealth = process.platform === "win32" && !process.env.TRAY_PLATFORM_SMOKETEST && !process.env.TRAY_PLATFORM_USER_DATA
+    ? new HookHealthMonitor(attention) : undefined;
+  const checkHooks = hookHealth && (async (repair: boolean) => {
+    const result = await hookHealth.check(repair ? "repair" : "check").catch(() => ["Hook check failed. Check the inbox store."]);
+    if (!quitting) await dialog.showMessageBox({ title: "Tray Platform", message: "Codex notification hooks",
+      detail: result.join("\n\n") || "No installed Tray hooks found.", buttons: ["OK"] });
+  });
+  const tray = setupTray({ showInbox, checkHooks, navigate: () => { void navigatePending(); }, capture: () => { void captureBookmarks(); }, quit: () => app.quit() });
   const trayImages = trayAlertImages();
   const presentation = new AttentionPresentation({
     window: mainWindow,
@@ -339,6 +347,8 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
   const web = await startAttentionWeb(app.getPath("userData"), path.join(__dirname, "../web"), attention, operations,
     { instances: codexInstances, messages: codexInstanceMessages }, codexAttachments)
     .catch(error => { console.error("Attention PWA unavailable:", error.message); return undefined; });
+  // Subscribe the push service before the first health incident is published.
+  hookHealth?.start();
   app.on("before-quit", () => {
     quitting = true;
     unsubscribe();
@@ -346,6 +356,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     unsubscribeShortcuts();
     unsubscribeBookmarks();
     unsubscribeCodex();
+    hookHealth?.close();
     codexInstances.close();
     codexDiscovery.close();
     codexMessages.close();

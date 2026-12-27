@@ -7,6 +7,7 @@ const { spawn, execFileSync } = require("child_process");
 const { Readable } = require("stream");
 const { app } = require("electron");
 const { install } = require("../integrations/codex/install.cjs");
+const { trustFixtureHooks } = require("./codex-fixture-hooks.cjs");
 const { run: runHook, toAttention } = require("../integrations/codex/attention-hook.cjs");
 require("./smoke-environment.cjs");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "tray-completion-dismissal-smoke-"));
@@ -75,10 +76,7 @@ async function run() {
   });
   await rpc("initialize", { clientInfo: { name: "tray_completion_dismissal_smoke", version: "1.0" }, capabilities: { experimentalApi: true } });
   send({ method: "initialized", params: {} });
-  const hooks = (await rpc("hooks/list", { cwds: [cwd] })).data.flatMap(entry => entry.hooks);
-  assert.equal(hooks.length, 4);
-  for (const hook of hooks) await rpc("config/value/write", { filePath: configFile,
-    keyPath: "hooks.state." + JSON.stringify(hook.key) + ".trusted_hash", value: hook.currentHash, mergeStrategy: "upsert" });
+  await trustFixtureHooks(rpc, cwd, installed);
   const started = await rpc("thread/start", { cwd, model: "gpt-6.1-sol", modelProvider: "fixture",
     approvalPolicy: "never", sandbox: "read-only", ephemeral: false, baseInstructions: "Deterministic completion dismissal fixture." });
   const session = started.thread.sessionId || started.thread.id;

@@ -253,6 +253,64 @@ isolated project, temporary source files, and a deterministic localhost provider
 
 ## Codex question notifications
 
+### Managed hooks and health monitoring
+
+On Windows, run the following from this checkout in a normal PowerShell
+session. Review the files under `integrations/codex` before approving UAC.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\integrations\codex\install-managed.ps1
+```
+
+For the enrolled Ubuntu WSL agent, run the same installer with `-Ubuntu` and
+the absolute Linux Node path. For example, this installs the Ubuntu policy
+and enables its health checks on the Windows desktop.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\integrations\codex\install-managed.ps1 -Ubuntu -UbuntuNode /home/grue/.nvm/versions/node/v22.14.0/bin/node
+```
+
+The installer stages a copy of Node and the bridge, then installs them with
+administrator or root protection under `%ProgramData%\OpenAI\Codex\tray-platform`
+or `/etc/codex/tray-platform`. Windows requires an OpenJS-signed Node executable
+in Program Files. [System hooks](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
+are machine-wide. The wrapper checks the account home and Codex profile before
+dispatching to the Windows listener on 22222 or the Ubuntu agent on 22324.
+One profile per machine or distro is supported. Rerun the corresponding
+installer after updating the bridge or Node to refresh the protected copies.
+
+Each installer preserves unrelated registrations. It checks the system policy
+in installed Codex builds, backs up the user hook file, then retires matching
+user registrations and checks again. If interrupted after the protected copy,
+rerun the installer to complete migration. Check for duplicate registrations
+before using both layers. Existing saved user trust stays in `config.toml`.
+For new profiles, also follow the instructions below for the question rule in
+`AGENTS.md`. Reload active VS Code windows and restart Codex Desktop after work
+finishes to pick up the change.
+
+Rebuild and relaunch Tray Platform. The desktop checks its Windows profile and
+the Ubuntu pilot (when `~/.codex/tray-platform/monitor-ubuntu` exists) at startup,
+every five minutes and when a 30-second scan detects a new Codex build. It
+checks the installed Windows desktop and standard VS Code extension locations
+using fresh `hooks/list` calls. It also checks bridge contents against the build
+and Node against the installation fingerprint. A stopped Ubuntu distro is
+reported without starting it. Checks do not submit turns or test agent forwarding.
+
+Failures create one pending inbox item per affected host and notify subscribed
+phones through the usual Web Push service, independently of the hooks. A clean
+check resolves the item. Right-click the tray icon for **Check Codex hooks**.
+**Restore trust for verified Tray hooks** only repairs missing user trust when
+the installed definitions, scripts, Node fingerprint and runtime checks agree.
+It does not enable disabled hooks, rewrite managed policy, or approve a modified
+definition. Reinstall or review those cases explicitly. For a read-only check
+on either host, run `node integrations/codex/install-managed.cjs check`.
+
+After a build, `node node_modules/electron/cli.js dev-infrastructure/smoke-hook-health.cjs`
+checks the enrolled hosts. On a Windows machine without managed policy it
+also exercises repair and refusal on script drift in a temporary profile.
+The question and completion smoke fixtures verify and trust only the hooks
+from their temporary profiles, even when machine-wide hooks are present.
+
 ### Install for your user
 
 Install once for each Codex user profile. CLI and VS Code sessions using the

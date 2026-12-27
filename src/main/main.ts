@@ -22,6 +22,7 @@ import { CodexInstanceService } from "./codex-instance-service";
 import { CodexActivity } from "./codex-activity";
 import { createCodexInstancesApi } from "./codex-instances-api";
 import { CodexAttention } from "./codex-attention";
+import { watchCodexThreadNames } from "./codex-thread-names";
 import { CodexMessageService } from "./codex-message-service";
 import { CodexQuestionService } from "./codex-question-service";
 import { externalLinkHandler } from "./external-links";
@@ -72,6 +73,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     onSound: (id) => sendAudio("play-sound", id),
   });
   await attention.initialize();
+  const stopThreadNames = watchCodexThreadNames(names => attention.setCodexThreadNames(names));
   const codexApprovals = new CodexApprovalService(attention);
   await codexApprovals.initialize();
   const codexAttachments = new CodexAttachments(path.join(app.getPath("userData"), "attachments"), bytes => !nativeImage.createFromBuffer(bytes).isEmpty());
@@ -191,7 +193,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
   mainWindow.on("blur", () => presentation.refreshFocus());
   mainWindow.on("hide", () => presentation.refreshFocus());
   const publish = () => {
-    const snapshot = attention.list();
+    const snapshot = attention.listForDisplay();
     const pending = snapshot.items.filter((item) => item.state === "pending").length;
     if (tray) tray.setToolTip(`Tray Platform — ${pending} pending${snapshot.error ? " — storage error" : ""}`);
     if (rendererReady && !mainWindow.isDestroyed()) mainWindow.webContents.send("attention-changed", snapshot);
@@ -211,7 +213,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     if (!item) throw new Error("Attention item no longer exists");
     return item;
   };
-  ipcMain.handle("attention-list", () => attention.list());
+  ipcMain.handle("attention-list", () => attention.listForDisplay());
   ipcMain.handle("attention-state", (_event, source: string, id: string, state: AttentionState) =>
     attention.setState(source, id, state));
   ipcMain.handle("attention-go", async (_event, source: string, id: string) => {
@@ -351,6 +353,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     codexProjects.close();
     codexApprovals.close();
     shortcuts.close();
+    stopThreadNames();
     attention.close();
     bookmarks.close();
     desktop.close();

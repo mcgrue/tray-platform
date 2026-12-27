@@ -29,6 +29,7 @@ article { scroll-margin-top: 12px; }
 [data-collapsible-attention] > h3 { margin: 0; }
 [data-attention-disclosure] { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 44px; margin: 0; padding: 6px 0; text-align: left; font-size: 15px; font-weight: 600; background: transparent; border-color: transparent; box-shadow: none; }
 [data-attention-title] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-attention-disclosure][aria-expanded="true"] [data-thread-name] { white-space: normal; }
 [data-attention-chevron] { display: flex; flex-shrink: 0; margin-left: auto; color: var(--muted-foreground); }
 [data-attention-chevron] svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 [data-attention-disclosure][aria-expanded="true"] [data-attention-chevron] { transform: rotate(90deg); }

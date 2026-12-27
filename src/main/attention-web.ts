@@ -70,7 +70,7 @@ export function createAttentionWeb(options: {
     if (res.writableLength > 1024 * 1024) { res.destroy(); return; }
     res.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
   };
-  const writeSnapshot = (res: ServerResponse) => writeEvent(res, "attention", attention.list());
+  const writeSnapshot = (res: ServerResponse) => writeEvent(res, "attention", attention.listForDisplay());
   const unsubscribe = attention.onChanged(() => streams.forEach(writeSnapshot));
   const unsubscribeInstances = options.codex?.instances.onChanged(snapshot => streams.forEach(res => writeEvent(res, "codex-instances", snapshot)));
   const heartbeat = setInterval(() => streams.forEach(res => {
@@ -94,7 +94,7 @@ export function createAttentionWeb(options: {
         res.writeHead(200, { "Content-Type": assetTypes[pathname], "Cache-Control": "no-store" }); res.end(bytes); return;
       }
       if (req.method === "GET" && pathname === "/api/session") { sendJson(res, 200, { csrf: csrf(user) }); return; }
-      if (req.method === "GET" && pathname === "/api/attention") { sendJson(res, 200, attention.list()); return; }
+      if (req.method === "GET" && pathname === "/api/attention") { sendJson(res, 200, attention.listForDisplay()); return; }
       if (req.method === "GET" && pathname === "/api/events") {
         if (streams.size >= 20) throw new AttentionError("Too many open panes", 429);
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });

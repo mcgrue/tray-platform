@@ -359,7 +359,9 @@ entry. Answering every question in a request automatically moves its entry to
 the request pending. You can still mark **Done** manually.
 
 The `Stop` hook also creates **Codex done: <project>** when the agent finishes a
-turn, with its final response, project, session, and originating window. Each
+turn, with its final response, project, session, and originating window. Desktop
+and phone cards append the saved thread name when available, as in
+**Codex done: tray-platform — Review inbox layout**. Each
 session/turn gets one pending item and one ICQ sound; retries preserve human
 edits and Done state. Sending a message in the same conversation automatically
 moves its earlier pending completion entries to **Done**. The

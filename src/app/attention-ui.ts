@@ -183,6 +183,7 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
     function refresh() {
       const content = attentionContent(item);
       titleText.textContent = content.title;
+      titleText.toggleAttribute("data-thread-name", Boolean(item.codexThreadName));
       if (disclosure) titleText.title = content.title;
       metadata.textContent = [item.source, item.project, new Date(item.createdAt).toLocaleString()].filter(Boolean).join(" · ");
       if (renderedDescription !== content.description) {

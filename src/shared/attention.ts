@@ -45,6 +45,7 @@ export function codexOriginLabel(origin: CodexOrigin): string {
 }
 
 export interface AttentionItem extends AttentionInput {
+  codexThreadName?: string;
   source: string;
   id: string;
   state: AttentionState;

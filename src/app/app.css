@@ -89,6 +89,7 @@ article > details, article > section > details { border-top: 1px solid var(--bor
 [data-card-actions] > button { margin: 0; }
 [data-bookmark-editor] label { display: flex; }
 [data-bookmark-editor] input, [data-bookmark-editor] select { width: 100%; }
+[data-thread-name] { overflow-wrap: anywhere; }
 article > h3 + p { color: var(--muted-foreground); font-size: 12px; }
 
 .attention-markdown { min-width: 0; overflow-wrap: anywhere; margin: 8px 0 14px; }

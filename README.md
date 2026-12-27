@@ -386,10 +386,13 @@ directly on the card, including in the Done tab. Type the next instruction and
 click the **>** send button or press **Ctrl+Enter**. Other Codex attention items
 offer the same delivery through **Message Codex** and **Send message**. It targets
 that item's conversation, steers an active turn, or starts a follow-up when idle.
-The completion dismissal hook acknowledges earlier completion notices when Codex
-receives the new instruction. Free-form messages leave question items pending;
-use **Done** when resolved. This is separate from submitting a structured
-question answer in Codex.
+On desktop and phone, Tray moves the sending card to **Done** as soon as Codex
+confirms delivery, even without a dismissal hook. A rejected send leaves the
+card and draft open. If delivery is uncertain, Tray hides the card on the
+sending device and keeps the draft in memory. Use **Show draft** in the
+warning to restore it without sending anything. On the phone, **Check delivery**
+can confirm the send or restore a rejected draft. A free-form message from a
+question card dismisses the card without submitting a structured answer to Codex.
 
 Async question controls appear above the Go help text. Click a suggested answer
 to submit that question immediately, or type in **Your answer** and click

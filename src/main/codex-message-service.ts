@@ -1,21 +1,37 @@
 import { createHash, randomUUID } from "crypto";
 import { AttentionItem } from "../shared/attention";
-import { attentionCodexSession, CodexMessageReceipt, legacyCodexIdentity } from "../shared/codex-message";
+import { attentionCodexSession, CodexMessageReceipt, confirmedMessage, legacyCodexIdentity, UnconfirmedDeliveryError } from "../shared/codex-message";
 import { CodexIpcClient, CodexIpcResponse } from "./codex-ipc";
 import { CodexMessage, codexMessageParts, validateCodexMessage } from "./codex-attachments";
 import { CodexTurnNotStartedError, CodexTurnOptions, CodexTurnSettings, hasTurnOptions, resolveTurnOptions, validateTurnOptions } from "../shared/codex-turn-controls";
 
 type Client = Pick<CodexIpcClient, "connect" | "request" | "close">;
 
+// Only a lost reply to a turn request can leave a message in doubt.
+// Connecting, owner discovery and settings reads all precede delivery.
+async function requestTurn(client: Client, method: string, params: unknown, version: number, owner: string) {
+  let response: CodexIpcResponse;
+  try { response = await client.request(method, params, version, owner); }
+  catch (error) { throw new UnconfirmedDeliveryError(error instanceof Error ? error.message : String(error)); }
+  if (response.resultType === "error" && (response.error === "timeout" || response.error === "client-disconnected")) {
+    throw new UnconfirmedDeliveryError("Codex did not confirm delivery. Check the conversation before sending again.");
+  }
+  return response;
+}
+
 function result(response: CodexIpcResponse, method: string, owner?: string): any {
   if (response.resultType === "error") {
     if (response.error === "no-client-found" || response.error === "client-disconnected") {
-      throw new Error("The Codex conversation is unavailable. Open it in Codex and try again.");
+      throw new CodexTurnNotStartedError("The Codex conversation is unavailable. Open it in Codex and try again.");
     }
-    throw new Error(response.error || "Codex rejected the message.");
+    throw new CodexTurnNotStartedError(response.error || "Codex rejected the message.");
   }
   if (response.method !== method || (owner && response.handledByClientId !== owner)) {
-    throw new Error("Unexpected Codex acknowledgement. Check the conversation before sending again.");
+    const reason = "Unexpected Codex acknowledgement. Check the conversation before sending again.";
+    if (method === "thread-follower-start-turn" || method === "thread-follower-steer-turn") {
+      throw new UnconfirmedDeliveryError(reason);
+    }
+    throw new Error(reason);
   }
   return response.result;
 }
@@ -93,7 +109,7 @@ export class CodexMessageService {
         const settings = await this.ownerTurnSettings(client, owner, sessionId, available);
         const overrides = resolveTurnOptions(options, settings);
         const method = "thread-follower-start-turn";
-        const started = await client.request(method, { conversationId: sessionId, turnStart: {
+        const started = await requestTurn(client, method, { conversationId: sessionId, turnStart: {
           request: { threadId: sessionId, input, clientUserMessageId: id, ...overrides },
           context: { restoreMessage, ...(attachments.length ? { attachments } : {}),
             inheritThreadSettings: true, useUserMessageAdmission: false },
@@ -101,12 +117,10 @@ export class CodexMessageService {
         if (started.resultType === "error" && /active turn|turn.*in progress|already running/i.test(started.error || "")) {
           throw new CodexTurnNotStartedError("Codex is working. Wait for this turn to finish; your draft is preserved.");
         }
-        const turnId = result(started, method, owner)?.result?.turn?.id;
-        if (typeof turnId !== "string" || !turnId) throw new Error("Codex did not confirm the message. Check the conversation before sending again.");
-        return { sessionId, turnId, delivery: "started" };
+        return confirmedMessage(sessionId, result(started, method, owner)?.result?.turn?.id, "started");
       }
       const steerMethod = "thread-follower-steer-turn";
-      const steered = await client.request(steerMethod, {
+      const steered = await requestTurn(client, steerMethod, {
         conversationId: sessionId, input, restoreMessage, clientUserMessageId: id, attachments,
       }, 1, owner);
       // Only an explicit rejection before admission permits trying a new turn.
@@ -114,20 +128,16 @@ export class CodexMessageService {
       const inactive = steered.resultType === "error" &&
         steered.error === `Cannot steer conversation ${sessionId} because its active turn already ended`;
       if (!inactive) {
-        const turnId = result(steered, steerMethod, owner)?.result?.turnId;
-        if (typeof turnId !== "string" || !turnId) throw new Error("Codex did not confirm the message. Check the conversation before sending again.");
-        return { sessionId, turnId, delivery: "steered" };
+        return confirmedMessage(sessionId, result(steered, steerMethod, owner)?.result?.turnId, "steered");
       }
       const startMethod = "thread-follower-start-turn";
-      const started = await client.request(startMethod, { conversationId: sessionId, turnStart: {
+      const started = await requestTurn(client, startMethod, { conversationId: sessionId, turnStart: {
         request: { threadId: sessionId, input, clientUserMessageId: id },
         // Owner discovery above is local. Admission uses a cloud-only transport;
         // local VS Code owners must use their ordinary turn/start path.
         context: { restoreMessage, ...(attachments.length ? { attachments } : {}), inheritThreadSettings: true, useUserMessageAdmission: false },
       } }, 2, owner);
-      const turnId = result(started, startMethod, owner)?.result?.turn?.id;
-      if (typeof turnId !== "string" || !turnId) throw new Error("Codex did not confirm the message. Check the conversation before sending again.");
-      return { sessionId, turnId, delivery: "started" };
+      return confirmedMessage(sessionId, result(started, startMethod, owner)?.result?.turn?.id, "started");
     } finally {
       if (client) { client.close(); this.clients.delete(client); }
       this.sending.delete(sessionId);

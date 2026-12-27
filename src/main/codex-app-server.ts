@@ -1,5 +1,7 @@
 import { ChildProcess, spawn } from "child_process";
 import { StringDecoder } from "string_decoder";
+import { UnconfirmedDeliveryError } from "../shared/codex-message";
+import { CodexTurnNotStartedError } from "../shared/codex-turn-controls";
 
 export interface CodexRpc {
   request(method: string, params: unknown): Promise<any>;
@@ -18,7 +20,7 @@ export class CodexAppServer implements CodexRpc {
   private nextId = 0;
   private closed = false;
   private buffer = "";
-  private pending = new Map<number, { resolve(value: any): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
+  private pending = new Map<number, { turn: boolean; resolve(value: any): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
   private ready: Promise<any>;
   private incoming = new Map<string, { params: any; controller: AbortController; reject(error: Error): void }>();
 
@@ -52,7 +54,7 @@ export class CodexAppServer implements CodexRpc {
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => this.fail(new Error("Codex did not confirm delivery in time. Check the conversation before sending again.")), this.options.timeoutMs ?? 30000);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { turn: ["turn/start", "turn/steer"].includes(method), resolve, reject, timer });
       try { this.write({ id, method, params }); } catch (error) { this.fail(error as Error); }
     });
   }
@@ -88,7 +90,10 @@ export class CodexAppServer implements CodexRpc {
           const entry = this.pending.get(message.id);
           if (!entry) continue;
           this.pending.delete(message.id); clearTimeout(entry.timer);
-          if (message.error) entry.reject(new Error(message.error.message || "Codex rejected the request."));
+          if (message.error) {
+            const reason = message.error.message || "Codex rejected the request.";
+            entry.reject(entry.turn ? new CodexTurnNotStartedError(reason) : new Error(reason));
+          }
           else entry.resolve(message.result);
         }
       } catch { this.fail(new Error("Codex returned an unreadable response. Check the conversation before sending again.")); return; }
@@ -130,7 +135,10 @@ export class CodexAppServer implements CodexRpc {
     this.closed = true;
     for (const entry of this.incoming.values()) { entry.controller.abort(); entry.reject(error); }
     this.incoming.clear();
-    for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(error); }
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(entry.turn ? new UnconfirmedDeliveryError(error.message) : error);
+    }
     this.pending.clear(); this.child.kill();
     if (report) this.options.exited?.(error);
   }

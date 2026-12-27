@@ -68,14 +68,23 @@ export interface AttentionNavigationProgress extends NavigationProgress {
   id: string;
 }
 
+export interface RecoveredAttentionDelivery {
+  source: string;
+  id: string;
+  action: "messages" | "answers" | "approvals";
+  warning?: string;
+  messageOutcome?: "rejected" | "released";
+}
+
 export interface AttentionBridge extends CodexAttachmentsBridge {
+  isAttentionMessagePending?(source: string, id: string): boolean;
   getAttentionTurnSettings?(source: string, id: string): Promise<import("./codex-turn-controls").CodexTurnSettings>;
-  onRecoveredDelivery?(callback: (delivery: { source: string; id: string; action: "messages" | "answers" | "approvals" }) => void): () => void;
+  onRecoveredDelivery?(callback: (delivery: RecoveredAttentionDelivery) => void): () => void;
   getAttention(): Promise<AttentionSnapshot>;
   setAttentionState(source: string, id: string, state: AttentionState): Promise<void>;
   goToAttention(source: string, id: string): Promise<void>;
   sendAttentionMessage?(source: string, id: string, message: import("./codex-attachments").CodexMessageDraft,
-    options?: import("./codex-turn-controls").CodexTurnOptions): Promise<import("./codex-message").CodexMessageReceipt>;
+    options?: import("./codex-turn-controls").CodexTurnOptions): Promise<import("./codex-message").InboxMessageResult>;
   getAttentionQuestion?(source: string, id: string): Promise<import("./codex-question").CodexQuestion[]>;
   answerAttentionQuestion?(source: string, id: string, answers: import("./codex-question").CodexQuestionAnswer[]): Promise<import("./codex-question").CodexAnswerReceipt>;
   getAttentionApproval?(source: string, id: string): Promise<import("./codex-approval").CodexApproval>;

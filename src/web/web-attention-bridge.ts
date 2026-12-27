@@ -1,5 +1,5 @@
-import { AttentionBridge, AttentionSnapshot, AttentionState, Destination } from "../shared/attention";
-import { CodexMessageReceipt } from "../shared/codex-message";
+import { AttentionBridge, AttentionSnapshot, AttentionState, Destination, RecoveredAttentionDelivery } from "../shared/attention";
+import { CodexMessageReceipt, inboxMessageResult, UnconfirmedDeliveryError } from "../shared/codex-message";
 import { CodexAnswerReceipt, CodexQuestion, CodexQuestionAnswer } from "../shared/codex-question";
 import { CodexInstanceConversation, CodexInstancesBridge, CodexInstancesSnapshot, CodexInstanceTarget, RecoveredCodexInstanceMessage } from "../shared/codex-instances";
 import { CodexApproval, CodexApprovalDecision, CodexApprovalReceipt } from "../shared/codex-approval";
@@ -7,6 +7,7 @@ import { CodexAttachment, CodexAttachmentUpload, CodexMessageDraft } from "../sh
 import { CodexTurnOptions, CodexTurnSettings } from "../shared/codex-turn-controls";
 
 interface Receipt { state: "unknown" | "succeeded" | "rejected"; result?: any; error?: string; }
+class RequestRejected extends Error {}
 export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge {
   private token = "";
   private events?: EventSource;
@@ -16,8 +17,9 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
   private pendingValues = new Map<string, any>(); // Only in memory; never persist message text.
   private stopped = false;
   private pending = new Map<string, string>();
+  private inFlight = new Set<string>();
   private checking?: Promise<void>;
-  private recovered = new Set<(delivery: { source: string; id: string; action: "messages" | "answers" | "approvals" }) => void>();
+  private recovered = new Set<(delivery: RecoveredAttentionDelivery) => void>();
   constructor(private connection: (online: boolean) => void, private deliveryChanged: () => void) {
     try {
       const saved = JSON.parse(sessionStorage.getItem("tray-pending-deliveries") || "[]");
@@ -32,7 +34,12 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
         headers: input === undefined ? {} : { "Content-Type": "application/json", "X-Tray-CSRF": this.token },
         body: input === undefined ? undefined : JSON.stringify(input) });
       const value = await response.json();
-      if (!response.ok) { if (response.status === 403) { this.token = ""; this.connection(false); } throw new Error(value.error || "Request failed"); }
+      if (!response.ok) {
+        if (response.status === 403) { this.token = ""; this.connection(false); }
+        // Only clear a send lock for a definite refusal before admission.
+        if ([400, 403, 404, 405, 413, 415, 429].includes(response.status)) throw new RequestRejected(value.error || "Request rejected");
+        throw new Error(value.error || "Request failed");
+      }
       return value;
     } finally { clearTimeout(timeout); }
   }
@@ -68,7 +75,7 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
   private publish(snapshot: AttentionSnapshot) { this.listeners.forEach(listener => listener(snapshot)); }
   getAttention() { return this.request<AttentionSnapshot>("/api/attention"); }
   onAttentionChanged(callback: (snapshot: AttentionSnapshot) => void) { this.listeners.add(callback); return () => { this.listeners.delete(callback); }; }
-  onRecoveredDelivery(callback: (delivery: { source: string; id: string; action: "messages" | "answers" | "approvals" }) => void) {
+  onRecoveredDelivery(callback: (delivery: RecoveredAttentionDelivery) => void) {
     this.recovered.add(callback); return () => { this.recovered.delete(callback); };
   }
   private route(source: string, id: string, action: string) { return `/api/attention/${encodeURIComponent(source)}/${encodeURIComponent(id)}/${action}`; }
@@ -90,20 +97,25 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
     try { this.savePending(); } catch { this.pending.delete(route); throw new Error("Browser storage is unavailable; sending is disabled to prevent duplicate delivery."); }
     this.pendingValues.set(route, value);
     let receipt: Receipt;
+    this.inFlight.add(requestId);
     try { receipt = await this.request<Receipt>(route, { requestId, value }); }
-    catch { throw new Error("Delivery is unconfirmed. Use Check delivery above before sending again."); }
-    if (receipt.state === "rejected") {
+    catch (error) {
+      if (!(error instanceof RequestRejected)) throw new UnconfirmedDeliveryError("Delivery is unconfirmed. Use Check delivery above before sending again.");
+      receipt = { state: "rejected", error: error.message };
+    } finally { this.inFlight.delete(requestId); }
+    if (receipt?.state === "rejected") {
       if (this.pending.get(route) === requestId) { this.pending.delete(route); this.pendingValues.delete(route); this.savePending(); }
       throw new Error(receipt.error || "Codex did not start this turn.");
     }
-    if (receipt.state !== "succeeded") throw new Error(`${receipt.error || "Delivery was not confirmed"}. Check Codex before allowing another send.`);
+    if (receipt?.state !== "succeeded") throw new UnconfirmedDeliveryError(`${receipt?.error || "Delivery was not confirmed"}. Check Codex before allowing another send.`);
     if (this.pending.get(route) === requestId) { this.pending.delete(route); this.pendingValues.delete(route); this.savePending(); }
     return receipt.result;
   }
   uploadCodexAttachment(upload: CodexAttachmentUpload) { return this.request<CodexAttachment>("/api/attachments", upload, 90000); }
   getAttentionTurnSettings(source: string, id: string) { return this.request<CodexTurnSettings>(this.route(source, id, "turn-settings")); }
+  isAttentionMessagePending(source: string, id: string) { return this.pending.has(this.route(source, id, "messages")); }
   sendAttentionMessage(source: string, id: string, message: CodexMessageDraft, options?: CodexTurnOptions) {
-    return this.deliver<CodexMessageReceipt>(source, id, "messages", options ? { message, options } : message);
+    return inboxMessageResult(this.deliver<CodexMessageReceipt>(source, id, "messages", options ? { message, options } : message));
   }
   answerAttentionQuestion(source: string, id: string, answers: CodexQuestionAnswer[]) { return this.deliver<CodexAnswerReceipt>(source, id, "answers", answers); }
   getAttentionApproval(source: string, id: string) { return this.request<CodexApproval>(this.route(source, id, "approvals")); }
@@ -136,11 +148,17 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
     if (this.checking) return this.checking;
     this.checking = (async () => {
       for (const [route, id] of this.pending) {
+        if (this.inFlight.has(id)) continue;
         const receipt = await this.request<Receipt>(`/api/requests/${id}`);
+        if (this.pending.get(route) !== id) continue;
         if (receipt.state === "succeeded" || receipt.state === "rejected") {
           this.pending.delete(route);
           const match = /^\/api\/attention\/([^/]+)\/([^/]+)\/(messages|answers|approvals)$/.exec(route);
-          if (receipt.state === "succeeded" && match) this.recovered.forEach(callback => callback({ source: decodeURIComponent(match[1]), id: decodeURIComponent(match[2]), action: match[3] as "messages" | "answers" | "approvals" }));
+          if (receipt.state === "rejected") this.releaseMessage(route, receipt.error || "Codex rejected the message.");
+          if (receipt.state === "succeeded" && match) this.recovered.forEach(callback => callback({
+            source: decodeURIComponent(match[1]), id: decodeURIComponent(match[2]), action: match[3] as RecoveredAttentionDelivery["action"],
+            ...(receipt.result?.warning && { warning: receipt.result.warning }),
+          }));
           const instance = /^\/api\/codex-instances\/([1-9]\d*)\/([^/]+)\/messages$/.exec(route);
           if (receipt.state === "succeeded" && instance) this.recoveredInstances.forEach(callback => callback({ target: {
             codexPid: Number(instance[1]), codexStartedAt: decodeURIComponent(instance[2]),
@@ -153,7 +171,20 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
     })();
     try { await this.checking; } finally { this.checking = undefined; }
   }
-  allowAnotherSend() { this.pending.clear(); this.pendingValues.clear(); this.savePending(); }
+  private releaseMessage(route: string, rejection?: string) {
+    const match = /^\/api\/attention\/([^/]+)\/([^/]+)\/messages$/.exec(route);
+    if (match) this.recovered.forEach(callback => callback({
+      source: decodeURIComponent(match[1]), id: decodeURIComponent(match[2]), action: "messages",
+      messageOutcome: rejection ? "rejected" : "released", warning: rejection,
+    }));
+  }
+  allowAnotherSend() {
+    for (const [route, id] of this.pending) {
+      if (this.inFlight.has(id)) continue;
+      this.pending.delete(route); this.pendingValues.delete(route); this.releaseMessage(route);
+    }
+    this.savePending();
+  }
   async goToAttention() { throw new Error("Desktop navigation is unavailable on the phone"); }
   async setAttentionDestination(_source: string, _id: string, _destination: Destination) { throw new Error("Edit destinations on the desktop"); }
   async listWindows() { return []; }

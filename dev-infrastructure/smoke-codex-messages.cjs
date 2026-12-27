@@ -82,11 +82,19 @@ async function run() {
   await waitFor("runtime received first message", () => runtime.requests.some(request => JSON.stringify(request).includes(JSON.stringify(first).slice(1, -1))));
   await waitFor("idle turn completed", () => runtime.completed.size === 1);
   assert.equal((await read()).value, "");
-  assert.equal(attention.get("codex", "message-smoke").state, "pending");
+  const hidden = () => evaluate(() => document.querySelector('[data-codex-message]:not([hidden])').closest("article").hidden);
+  const reopen = async () => {
+    assert.equal(attention.get("codex", "message-smoke").state, "done");
+    await waitFor("confirmed message dismissed", hidden);
+    await attention.setState("codex", "message-smoke", "pending");
+    await waitFor("reopened", async () => !(await hidden()));
+  };
+  await reopen();
 
   runtime.holdNextResponse();
   await type("Begin held turn"); await send();
   await waitFor("held turn started", async () => (await read()).status === "Sent to Codex as a follow-up." && runtime.requests.length >= 2);
+  await reopen();
   mode = "delay"; await type("Steer this running fixture"); await send();
   await waitFor("delayed delivery", () => !!releaseDelivery);
   assert.equal((await read()).disabled, true);
@@ -94,15 +102,21 @@ async function run() {
   const before = deliveryCalls; await send(); await sleep(100); assert.equal(deliveryCalls, before);
   mode = "send"; releaseDelivery();
   await waitFor("steering acknowledged", async () => (await read()).status === "Sent to the active Codex turn.");
+  await reopen();
   runtime.releaseResponse();
   await waitFor("runtime consumed steering", () => runtime.requests.some(request => JSON.stringify(request).includes("Steer this running fixture")));
 
   mode = "missing"; await type("Retain this failed draft"); await send();
   await waitFor("missing owner feedback", async () => (await read()).error.includes("conversation is unavailable"));
+  assert(!(await hidden()), "A rejected send stays visible");
   assert.equal((await read()).value, "Retain this failed draft");
   assert.equal((await read()).disabled, false);
   mode = "disconnect"; await send();
   await waitFor("unconfirmed delivery feedback", async () => (await read()).error.includes("Check the conversation"));
+  assert(await hidden());
+  assert(await evaluate(() => document.querySelector("[data-show-draft]")?.offsetWidth > 0));
+  await evaluate(() => document.querySelector("[data-show-draft]").click());
+  assert(!(await hidden()));
   assert.equal((await read()).value, "Retain this failed draft");
   assert.equal(attention.get("codex", "message-smoke").state, "pending");
   await evaluate(() => document.querySelector('[data-codex-message]:not([hidden])').scrollIntoView({ block: "center" }));

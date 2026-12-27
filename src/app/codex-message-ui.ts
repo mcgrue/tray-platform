@@ -8,9 +8,16 @@ import { mountCodexTurnControls } from "./codex-turn-controls-ui";
 
 const MONITOR_PR_CI_MESSAGE = "Monitor the PR's CI run on a 4 minute poll - if red, fix it; if green merge it";
 
+interface MessageUIOptions {
+  phone?: boolean;
+  onUnconfirmed?(hidden: boolean): void;
+  onConfirmed?(sent: AttentionItem): Promise<string | undefined>;
+}
+
 /** Kept mounted across inbox snapshots so incoming notifications cannot erase a draft. */
-export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, initial: AttentionItem, options: { phone?: boolean } = {}) {
+export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, initial: AttentionItem, options: MessageUIOptions = {}) {
   let item = initial, sending = false, disposed = false;
+  let attemptedItem: AttentionItem | undefined;
   let attemptedMessage: CodexMessageDraft | undefined;
   let attemptedFromDraft = false;
   let attemptedOptions: CodexTurnOptions | undefined;
@@ -33,7 +40,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
   label.appendChild(input.element);
   if (completion) input.element.setAttribute("enterkeyhint", "send");
   const hint = !completion && !options.phone ? document.createElement("p") : undefined;
-  if (hint) hint.textContent = "Ctrl+Enter to send. Use Done when this item is resolved.";
+  if (hint) hint.textContent = "Ctrl+Enter to send. Confirmed sends move this card to Done.";
   const send = document.createElement("button");
   send.type = "submit";
   if (completion) {
@@ -68,10 +75,11 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
   function refresh() {
     editor.hidden = item.source !== "codex" || !bridge.sendAttentionMessage;
     const session = attentionCodexSession(item);
+    const blocked = sending || !session || !!bridge.isAttentionMessagePending?.(item.source, item.id);
     input.disabled = sending || !session;
-    send.disabled = sending || !session || (!input.value.trim() && !attachments.files.length);
+    send.disabled = blocked || (!input.value.trim() && !attachments.files.length);
     if (controls.getDraft() && !controls.canSend()) send.disabled = true;
-    if (monitorPrCi) monitorPrCi.disabled = sending || !session || (!!controls.getDraft() && !controls.canSend());
+    if (monitorPrCi) monitorPrCi.disabled = blocked || (!!controls.getDraft() && !controls.canSend());
     attachmentUI.refresh(sending || !session);
     controls.setBusy(sending || !session);
     const sendLabel = sending ? "Sending…" : completion ? "Send instruction" : "Send message";
@@ -86,6 +94,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
       (preset === undefined ? send.matches(":disabled") : monitorPrCi?.matches(":disabled"))) return;
     const message = preset === undefined ? attachmentMessage(input.value, attachments) : preset;
     const turnOptions = controls.getDraft();
+    attemptedItem = item;
     attemptedMessage = message;
     attemptedFromDraft = preset === undefined;
     attemptedOptions = turnOptions;
@@ -98,10 +107,17 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
       const receipt = turnOptions ? await bridge.sendAttentionMessage(item.source, item.id, message, turnOptions)
         : await bridge.sendAttentionMessage(item.source, item.id, message);
       if (disposed) return;
+      if (receipt.delivery === "unconfirmed") {
+        status.textContent = "";
+        error.textContent = receipt.warning;
+        options.onUnconfirmed?.(true);
+        return;
+      }
       if (preset === undefined) { input.value = ""; attachments.files = []; }
       controls.setDraft(undefined);
       void loadSettings();
       status.textContent = receipt.delivery === "steered" ? "Sent to the active Codex turn." : "Sent to Codex as a follow-up.";
+      error.textContent = receipt.warning || await options.onConfirmed?.(attemptedItem) || "";
     } catch (reason) {
       if (!disposed) {
         status.textContent = "";
@@ -147,14 +163,24 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
   });
   form.addEventListener("submit", event => { event.preventDefault(); void submit(); });
   disclosure?.addEventListener("toggle", () => { if (disclosure.open && !sending) input.focus(); });
-  const recovered = bridge.onRecoveredDelivery?.(delivery => {
+  const recovered = bridge.onRecoveredDelivery?.(async delivery => {
     if (delivery.source !== item.source || delivery.id !== item.id || delivery.action !== "messages") return;
+    if (delivery.messageOutcome) {
+      status.textContent = "";
+      error.textContent = delivery.warning || "Delivery is still unconfirmed. Check Codex before sending again.";
+      options.onUnconfirmed?.(false);
+      refresh();
+      return;
+    }
     if (attemptedFromDraft && sameMessageDraft(attemptedMessage, attachmentMessage(input.value, attachments)) &&
       JSON.stringify(attemptedOptions || {}) === JSON.stringify(controls.getDraft() || {})) {
       input.value = ""; attachments.files = []; controls.setDraft(undefined);
     }
     void loadSettings();
-    error.textContent = ""; status.textContent = "Delivery confirmed."; refresh();
+    status.textContent = "Delivery confirmed.";
+    error.textContent = delivery.warning || (attemptedItem && await options.onConfirmed?.(attemptedItem)) || "";
+    options.onUnconfirmed?.(false);
+    refresh();
   });
   refresh();
   void loadSettings();

@@ -17,8 +17,17 @@ export function attentionOperations(attention: AttentionService, messages: Pick<
       approval: (source: string, id: string) => approvals.get(source, id),
       approve: (source: string, id: string, decision: unknown) => approvals.decide(source, id, decision),
     } : {}),
-    message: (source: string, id: string, text: unknown, options?: CodexTurnOptions) => options
-      ? messages.send(find(source, id), text, undefined, options) : messages.send(find(source, id), text),
+    async message(source: string, id: string, text: unknown, options?: CodexTurnOptions) {
+      const item = find(source, id);
+      const receipt = options ? await messages.send(item, text, undefined, options) : await messages.send(item, text);
+      // The prompt hook may already have dismissed this card. Never turn a
+      // confirmed delivery into a retryable send if saving Done fails.
+      if (item.state === "pending" && attention.get(source, id)?.state === "pending") {
+        try { await attention.setState(source, id, "done"); }
+        catch { return { ...receipt, warning: "Message sent, but the card could not be marked Done. Use Done when storage is available. Do not resend." }; }
+      }
+      return receipt;
+    },
     turnSettings: (source: string, id: string) => {
       if (!messages.turnSettings) throw new AttentionError("Codex turn settings are unavailable", 503);
       return messages.turnSettings(find(source, id));

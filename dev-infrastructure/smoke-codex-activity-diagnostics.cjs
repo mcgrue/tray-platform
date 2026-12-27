@@ -1,4 +1,5 @@
 // Isolated desktop/phone rendering; never contacts a live Codex session.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path");
 const { app, BrowserWindow } = require("electron");
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tray-activity-diagnostics-"));

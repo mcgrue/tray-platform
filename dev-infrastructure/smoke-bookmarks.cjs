@@ -1,5 +1,6 @@
 // Run after yarn pre-build: electron dev-infrastructure/smoke-bookmarks.cjs
-// Isolated user data, intercepted links, retained evidence, and no file deletion.
+// Isolated user data, intercepted links, and a restart with the same store.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { spawn } = require("child_process");

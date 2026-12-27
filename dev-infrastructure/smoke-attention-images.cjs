@@ -1,4 +1,5 @@
 // Run after yarn pre-build. Exercises real desktop and phone image loading.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { app, BrowserWindow } = require("electron");
 require("./smoke-environment.cjs");

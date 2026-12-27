@@ -18,6 +18,14 @@ ELECTRONBUILDER to take /dist/ and repackage
 * Currently, src/main/index.ts is the only "hardpoint" for the node server code,
   as defined in build-infrastructre/esbuild.js 's `entryPoints`
 
+## Test output
+
+Each Jest suite and each smoke that creates fixtures uses its own temporary
+directory. Successful runs remove it after teardown. Failed runs keep it and
+print the path. Set `TRAY_KEEP_TEST_ARTIFACTS=1` to keep successful runs too,
+for example when reviewing screenshots. Restart checks share the same directory
+until the parent finishes. Cleanup only removes the directory the run created.
+
 ## Attention inbox
 
 Titlebar colors are loaded from `.env` at startup (see `.env.example`):
@@ -396,16 +404,16 @@ Validation: `yarn test --runInBand`, `yarn pre-build`, then (from a local VS Cod
 Codex session, with `ELECTRON_RUN_AS_NODE` unset):
 `node node_modules/electron/cli.js dev-infrastructure/smoke-codex-origin.cjs`.
 The isolated smoke sends a real hook payload, clicks Go with native mouse input,
-verifies the foreground HWND, checks stale-origin errors, and retains a report
-and screenshot under the system temporary directory. It briefly focuses the
+verifies the foreground HWND, checks stale-origin errors, and writes a report
+and screenshot in the test directory. It briefly focuses the
 originating editor and attempts to restore the previous foreground window.
 
 Completion smoke: with the same `CODEX_CLI` and Electron environment, run
 `node node_modules/electron/cli.js dev-infrastructure/smoke-codex-completion.cjs`.
 It holds a real runtime turn open to check that no completion appears during
 work, then verifies final-response rendering, one item/sound per turn, persistent
-Done state, retry deduplication, and no focus stealing. Evidence and a screenshot
-are retained under the system temporary directory.
+Done state, retry deduplication, and no focus stealing. Set `TRAY_KEEP_TEST_ARTIFACTS=1`
+to keep the evidence and screenshot.
 
 Completion filtering smoke: with `CODEX_CLI` set, run
 `node dev-infrastructure/smoke-codex-completion-filter.cjs`. It uses a local
@@ -417,7 +425,7 @@ unset, run `node node_modules/electron/cli.js dev-infrastructure/smoke-codex-com
 It submits two real runtime turns against a local fixture, verifies the first
 completion leaves Pending when the next message is submitted, and checks that
 the new result, an unanswered question, and another conversation stay pending.
-It retains an inbox screenshot and report under the system temporary directory.
+It writes an inbox screenshot and report in the test directory.
 
 Blocking answers are detected by `PostToolUse`. Async answers are detected by
 `UserPromptSubmit` when the client submits a structured

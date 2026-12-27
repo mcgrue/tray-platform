@@ -1,4 +1,5 @@
 // Run with Electron after yarn pre-build. Uses isolated data and real Windows discovery.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { app } = require("electron");

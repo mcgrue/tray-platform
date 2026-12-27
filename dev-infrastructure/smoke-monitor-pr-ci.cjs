@@ -1,4 +1,5 @@
 // Real browser clicks against an isolated Codex message bridge.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path");
 const { app, BrowserWindow } = require("electron");

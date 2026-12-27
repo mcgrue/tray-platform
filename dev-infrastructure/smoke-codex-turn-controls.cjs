@@ -1,4 +1,5 @@
 // Isolated Electron/preload/composer smoke. No requests reach live Codex sessions.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path");
 const { app } = require("electron");
 require("./smoke-environment.cjs");

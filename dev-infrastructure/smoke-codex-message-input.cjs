@@ -1,4 +1,5 @@
 // Isolated rich editing host; synthetic clipboard images never touch the OS clipboard.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path");
 const { app, BrowserWindow } = require("electron");
 const root = path.join(__dirname, ".."), directory = fs.mkdtempSync(path.join(os.tmpdir(), "tray-message-input-"));

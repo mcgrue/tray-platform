@@ -1,5 +1,6 @@
 // electron dev-infrastructure/smoke-titlebar.cjs
 // Checks startup, native minimize/restore, then titlebar updates without taking focus.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path");
 const { app } = require("electron");

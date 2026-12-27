@@ -1,5 +1,6 @@
 // Desktop IPC + phone HTTP + installed Codex runtime. Isolated config/files and
 // deterministic localhost responses; no live conversations or external inference.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), path = require("path"), os = require("os"), http = require("http");
 const { app, BrowserWindow } = require("electron");
 const { createMessageRuntime } = require("./codex-message-runtime.cjs");

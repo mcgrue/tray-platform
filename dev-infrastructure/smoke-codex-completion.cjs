@@ -1,5 +1,6 @@
 // CODEX_CLI=/path/to/codex.exe electron dev-infrastructure/smoke-codex-completion.cjs
-// Real runtime, local deterministic responses, isolated profile and retained evidence.
+// Real runtime, local deterministic responses, isolated profile.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), readline = require("readline");
 const { spawn, execFileSync } = require("child_process");

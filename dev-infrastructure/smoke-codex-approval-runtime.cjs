@@ -1,5 +1,6 @@
 // Installed Codex runtime, isolated history/config, deterministic localhost provider.
 // Only a harmless fixture command and temporary source files; no credentials or live conversations.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict, fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tray-approval-runtime-"));
 console.log("Approval runtime evidence:", directory);

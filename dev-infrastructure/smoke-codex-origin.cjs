@@ -1,5 +1,6 @@
 // Run from a VS Code Codex session with: node node_modules/electron/cli.js dev-infrastructure/smoke-codex-origin.cjs
 // Requires yarn pre-build. Uses isolated data; briefly focuses the originating editor.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs"), os = require("os"), path = require("path");
 const { spawn, spawnSync } = require("child_process");

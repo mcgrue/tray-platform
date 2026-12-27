@@ -1,5 +1,6 @@
 // Run after yarn pre-build: electron dev-infrastructure/smoke-tweakcn-theme.cjs
 // Real built renderer + CSS, with isolated bridge fixtures. No live inbox or Codex messages.
+require("./smoke-run.cjs").supervise(__filename);
 const assert = require("assert").strict;
 const fs = require("fs");
 const os = require("os");

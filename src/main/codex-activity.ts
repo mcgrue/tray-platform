@@ -59,18 +59,20 @@ type CreateClient = (onBroadcast: (message: CodexIpcBroadcast) => void) => Clien
 
 /** Short-lived, read-only subscriptions. Only status, reason codes and timestamps leave this reader. */
 export class CodexActivity {
-  private readonly history = new CodexFileUpdates();
+  private readonly history: CodexFileUpdates;
   private readonly clients = new Set<Client>();
   private readonly cancelSnapshots = new Set<() => void>();
   private closed = false;
 
   constructor(private readonly options: {
+    codexHome?: string;
+    projectActivity?: (instance: CodexInstance) => ReadonlyMap<string, CodexActivityState>;
     readOwners?: (since: number) => Promise<CodexTurnOwner[]>;
     createClient?: CreateClient;
     now?: () => number;
     snapshotTimeoutMs?: number;
     verifyProcesses?: (instances: CodexInstance[]) => Promise<boolean>;
-  } = {}) {}
+  } = {}) { this.history = new CodexFileUpdates({ codexHome: options.codexHome }); }
 
   async enrich(instances: CodexInstance[]): Promise<void> {
     const now = (this.options.now || Date.now)();
@@ -83,9 +85,10 @@ export class CodexActivity {
     valid.forEach(instance => { instance.activityReason = "no-conversations"; });
     try {
       const since = Math.floor(Math.min(...valid.map(instance => Date.parse(instance.codexStartedAt))) / 1000);
-      let owners: CodexTurnOwner[];
+      let owners: CodexTurnOwner[] = [];
+      let historyUnavailable = false;
       try { owners = await (this.options.readOwners ? this.options.readOwners(since) : this.history.readTurnOwners(since, true)); }
-      catch { valid.forEach(instance => { instance.activityReason = "history-unavailable"; }); return; }
+      catch { historyUnavailable = true; valid.forEach(instance => { instance.activityReason = "history-unavailable"; }); }
       if (this.closed) return;
       const threads = currentCodexThreads(valid, owners, (this.options.now || Date.now)());
       for (const instance of valid) {
@@ -93,9 +96,10 @@ export class CodexActivity {
           owner.firstObservedAt >= Date.parse(instance.codexStartedAt))) instance.activityReason = "incomplete-mapping";
       }
       // Bound work. Incomplete coverage must not produce an idle indicator.
-      if (!threads.size) return;
       if (threads.size > 64) { valid.forEach(instance => { instance.activityReason = "coverage-limit"; }); return; }
-      let candidates = valid.filter(instance => [...threads.values()].some(owner => owner.processIdentity.startsWith(`pid:${instance.codexPid}:`)));
+      let candidates = valid.filter(instance => this.options.projectActivity?.(instance).size ||
+        [...threads.values()].some(owner => owner.processIdentity.startsWith(`pid:${instance.codexPid}:`)));
+      if (!candidates.length) return;
       if (this.options.verifyProcesses && !await this.options.verifyProcesses(candidates).catch(() => false)) {
         // An exited process must not blank the other instances until the next inventory scan.
         const running = await Promise.all(candidates.map(instance => this.options.verifyProcesses!([instance]).catch(() => false)));
@@ -103,15 +107,18 @@ export class CodexActivity {
         candidates = candidates.filter((_, index) => running[index]);
         for (const [id, owner] of threads) if (!candidates.some(instance => owner.processIdentity.startsWith(`pid:${instance.codexPid}:`))) threads.delete(id);
       }
-      if (this.closed || !threads.size) return;
+      if (this.closed || !candidates.length) return;
       const checkedAt = (this.options.now || Date.now)();
-      const states = await this.readStates(threads);
+      const states = threads.size ? await this.readStates(threads) : new Map<string, Observation>();
       if (this.closed) return;
       for (const instance of candidates) {
         const relevant = [...threads].filter(([, owner]) => owner.processIdentity.startsWith(`pid:${instance.codexPid}:`));
         const values = relevant.map(([id]) => states.get(id) || unknown("state-unavailable"));
+        const project = this.options.projectActivity?.(instance);
+        project?.forEach(state => values.push({ state }));
+        if (historyUnavailable) values.push(unknown("history-unavailable"));
         const unresolved = owners.some(owner => owner.processIdentity.startsWith(`pid:${instance.codexPid}:`) &&
-          owner.firstObservedAt >= Date.parse(instance.codexStartedAt) && !threads.has(owner.threadId));
+          owner.firstObservedAt >= Date.parse(instance.codexStartedAt) && !threads.has(owner.threadId) && !project?.has(owner.threadId));
         if (unresolved) values.push(unknown("incomplete-mapping"));
         instance.activity = aggregateCodexActivity(values.map(value => value.state));
         instance.activityCheckedAt = checkedAt;
@@ -180,6 +187,20 @@ export class CodexActivity {
     } finally {
       if (client) { client.close(); this.clients.delete(client); }
     }
+    // Newer extensions can run without the local router. Never override a
+    // runtime snapshot (including resuming, systemError or an unknown state).
+    const missing = [...threads].filter(([id]) => {
+      const reason = states.get(id)?.reason;
+      return reason === "connection-unavailable" || reason === "owner-unavailable" ||
+        reason === "snapshot-timeout" || reason === "unsupported-protocol";
+    });
+    await Promise.all(Array.from({ length: Math.min(6, missing.length) }, async () => {
+      while (missing.length && !this.closed) {
+        const [id, owner] = missing.shift()!;
+        const state = await this.history.readTurnActivity(owner, (this.options.now || Date.now)());
+        if (state) states.set(id, { state });
+      }
+    }));
     return states;
   }
 }

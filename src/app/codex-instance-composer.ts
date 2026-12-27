@@ -5,6 +5,7 @@ import { AttachmentDraft, attachmentMessage, mountCodexAttachmentsUI, newAttachm
 import { createCodexMessageInput } from "./codex-message-input";
 import { CodexTurnOptions, CodexTurnSettings } from "../shared/codex-turn-controls";
 import { mountCodexTurnControls } from "./codex-turn-controls-ui";
+import { mountQueue } from "./codex-queue-ui";
 
 interface Draft {
   instance: CodexInstance; conversations: CodexInstanceConversation[]; conversationId: string; text: string; attachments: AttachmentDraft;
@@ -45,6 +46,15 @@ export function mountCodexInstanceComposer(root: HTMLElement, bridge: CodexInsta
   root.append(heading, context, form);
   const attachmentUI = mountCodexAttachmentsUI(attachmentRoot, form, bridge, () => active?.attachments, refreshUI);
   actions.insertBefore(attachmentUI.button, send);
+  const queue = mountQueue(actions, bridge, {
+    target: () => active?.conversationId && !active.selectionMissing && active.available
+      ? { kind: "instance", instance: target(active.instance), sessionId: active.conversationId } : undefined,
+    clearOverrides: () => { if (active) { active.options = undefined; controls.setDraft(undefined); } },
+    draft: () => ({ text: active?.text || "", plain: !active?.attachments.files.length && !active?.options, overrides: !!active?.options,
+      blocked: !active || active.sending || active.loading || !active.available }),
+    confirmed: () => { if (active) { input.value = active.text = active.error = active.status = ""; } },
+    refresh: refreshUI,
+  });
   const unsubscribeRecovered = bridge.onRecoveredCodexInstanceMessage?.(delivery => {
     const draft = drafts.get(JSON.stringify([delivery.target.codexPid, delivery.target.codexStartedAt]));
     if (!draft || disposed) return;
@@ -84,10 +94,13 @@ export function mountCodexInstanceComposer(root: HTMLElement, bridge: CodexInsta
     select.disabled = busy || !draft.available;
     input.disabled = draft.sending || !draft.available;
     refresh.disabled = busy || !draft.available;
-    send.disabled = busy || !draft.available || draft.selectionMissing || (!draft.text.trim() && !draft.attachments.files.length);
+    const queued = queue.update();
+    send.hidden = hint.hidden = queued;
+    controlsRoot.hidden = queued && !draft.options;
+    send.disabled = queued || busy || !draft.available || draft.selectionMissing || (!draft.text.trim() && !draft.attachments.files.length);
     if (draft.options && !controls.canSend()) send.disabled = true;
     controls.setBusy(busy || !draft.available);
-    attachmentUI.refresh(draft.sending || !draft.available);
+    attachmentUI.refresh((queued && !draft.attachments.files.length) || draft.sending || !draft.available);
     send.textContent = draft.sending ? "Sending…" : "Send message";
     status.textContent = draft.status;
     error.textContent = draft.available ? draft.error : "This Codex instance has closed or restarted. Your draft is preserved.";
@@ -110,6 +123,7 @@ export function mountCodexInstanceComposer(root: HTMLElement, bridge: CodexInsta
         draft.conversationId = "";
       }
       draft.loaded = true;
+      if (active === draft && draft.conversationId) queue.retry();
       draft.status = conversations.length ? "" : "No saved conversations in this project. Send a message to start one.";
       void loadSettings(draft);
     } catch (reason) { draft.error = errorText(reason); draft.status = ""; }
@@ -199,6 +213,6 @@ export function mountCodexInstanceComposer(root: HTMLElement, bridge: CodexInsta
       }
       refreshUI();
     },
-    dispose() { disposed = true; unsubscribeRecovered?.(); attachmentUI.dispose(); controls.dispose(); input.dispose(); drafts.clear(); root.replaceChildren(); },
+    dispose() { disposed = true; queue.dispose(); unsubscribeRecovered?.(); attachmentUI.dispose(); controls.dispose(); input.dispose(); drafts.clear(); root.replaceChildren(); },
   };
 }

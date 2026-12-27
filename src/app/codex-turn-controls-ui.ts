@@ -28,7 +28,9 @@ export function mountCodexTurnControls(root: HTMLElement, changed: () => void) {
     model.value = draft.model || "";
     const entry = settings?.models.find(row => row.id === selectedModel());
     effort.replaceChildren(option("", "Use conversation setting"), ...(entry?.efforts || []).map(row => option(row.id, row.id)));
-    if (draft.effort && !entry?.efforts.some(row => row.id === draft.effort)) draft.effort = undefined;
+    if (draft.effort && !entry?.efforts.some(row => row.id === draft.effort)) {
+      effort.appendChild(option(draft.effort, draft.effort + " (unavailable)"));
+    }
     effort.value = draft.effort || "";
     const available = !!settings?.available;
     mode.disabled = busy || !available; model.disabled = busy || !available; effort.disabled = busy || !entry || !available;

@@ -119,12 +119,15 @@ and a gray question mark for Unknown. Hover for the meaning; screen readers
 receive the same status label. Idle describes execution state, not task success.
 
 Activity is checked every 10 seconds separately from the five-minute process
-scan. It combines read-only native thread snapshots for the conversations
-attributed to that process in Codex's execution history. Working takes precedence
-over waiting; idle requires every observed conversation to report idle. Missing
-history, unavailable owners, unsupported protocol versions, and observations older
-than 30 seconds show Unknown. This uses local Codex internals (stream version 11),
-so older extensions may show Unknown. No messages, approvals, or turns are sent.
+scan. Tray uses native thread snapshots (stream version 11) for conversations
+attributed to each running process. When that feed is unavailable, Tray checks
+the local session record for the same thread and turn. A completed or interrupted
+turn counts as Idle. An open turn needs execution evidence within the last
+30 seconds to count as Working. Missing or ambiguous evidence stays Unknown.
+Tray-owned workers report their turn and approval status under the selected
+VS Code instance, without adding extra rows. Working takes precedence over
+Waiting. Idle requires every observed conversation to be idle. Checks older
+than 30 seconds show Unknown. No messages, approvals, or turns are sent.
 Quit and reopen Tray Platform after building to load the activity reader.
 
 Unknown activity includes an explanation and the last confirmed activity time
@@ -144,10 +147,11 @@ phone disclosures in isolated desktop and phone-sized browser fixtures.
 Choose **Message** beside an instance to compose a message. The picker lists saved
 conversations in that project, including idle conversations with no recent
 execution history. Leave **New conversation** selected to create a conversation
-and send, or select an existing conversation. **Send message** and Ctrl+Enter work
-in either case. Open conversations use their existing Codex client; new or closed
-conversations run in a Tray-owned Codex app-server in the selected project using
-the installed runtime and normal Codex configuration. Tray preserves configured
+and send, or select an existing conversation. **Send message** and Ctrl+Enter
+use direct delivery. New conversations run in a Tray-owned Codex app-server
+using the installed runtime and normal Codex configuration. An existing
+conversation can use its live owner or the explicit text queue described below.
+Tray preserves configured
 approval and sandbox policies. Command/file approvals appear in the shared inbox;
 other unsupported interactive requests produce an inbox notice to continue in
 VS Code. Responses appear in the Attention Inbox and can receive follow-ups there.
@@ -166,6 +170,30 @@ checks thread creation, saved-thread resumption, steering, and response delivery
 against the installed runtime with isolated history and a local fixture provider.
 The background runtime uses the documented
 [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server).
+
+### Queue follow-up
+
+When direct delivery is unavailable, **Queue follow-up** appears in the
+desktop and phone composers for verified local projects and saved threads.
+Use the button explicitly. Keyboard shortcuts never queue an instruction.
+Remove attachments and turn overrides first. Use **Go** and answer in Codex
+for an immediate reply, a structured question or an approval.
+
+**Queued** means Codex accepted the request for later. Pickup can wait for a
+busy turn to finish or for you to reopen the conversation. Tray keeps checking
+after a restart. It moves the original card to Done only when the exact
+client message ID appears in that thread and the card is unchanged. Keep an
+edited draft before reloading. If delivery is unconfirmed, use **Check queue**
+and inspect the conversation before sending again. Tray never resubmits it.
+The queue ledger in `codex-queue.json` stores IDs and a fingerprint without
+the message text. Only one outstanding follow-up is allowed per thread.
+
+For verification, set `CODEX_CLI` to the installed Windows extension's
+`codex.exe`, clear `ELECTRON_RUN_AS_NODE`, build Tray and run
+`yarn electron dev-infrastructure/smoke-codex-queue.cjs`. The smoke uses
+two Codex runtimes with isolated history, a deterministic local provider and
+a phone-sized browser. See [the messaging plan](CODEX-SESSION-MESSAGING-PLAN.md)
+for the separate, isolated VS Code pilot.
 
 ### Message attachments
 
@@ -382,8 +410,9 @@ and [hook configuration and trust](https://learn.chatgpt.com/docs/hooks) documen
 ### Behavior and maintenance
 
 On Windows, **Codex done** completion notices show a **New instruction** field
-directly on the card, including in the Done tab. Type the next instruction and
-click the **>** send button or press **Ctrl+Enter**. Other Codex attention items
+directly on the card, including in the Done tab. When direct delivery is
+available, click the **>** send button or press **Ctrl+Enter**. Otherwise
+use [Queue follow-up](#queue-follow-up) when offered. Other Codex attention items
 offer the same delivery through **Message Codex** and **Send message**. It targets
 that item's conversation, steers an active turn, or starts a follow-up when idle.
 On desktop and phone, Tray moves the sending card to **Done** as soon as Codex
@@ -408,10 +437,11 @@ Missing transcripts or unverifiable question identities fail visibly. Blocking
 questions must still be answered in Codex. **Message Codex** remains free-form.
 
 Failed sends retain the draft. If delivery cannot be confirmed, check the
-conversation before resending. The conversation must be open in a Codex client
-supporting local owner routing (verified against Windows VS Code extension
-`26.1007.21434`). This uses an internal versioned IPC protocol; incompatible
-clients fail visibly. Standalone CLI, WSL, and remote sessions are not supported.
+conversation before resending. Immediate steering of a VS Code thread requires
+a client supporting local owner routing (verified against Windows extension
+`26.1007.21434`). Extension `26.1215.61830` lacks that IPC endpoint. Its
+bundled runtime supports queued text. Standalone CLI, WSL and remote sessions
+are outside this integration.
 Existing hook items work without reinstalling the bridge when their original
 session header is intact. Updated hooks store a dedicated session ID as well.
 

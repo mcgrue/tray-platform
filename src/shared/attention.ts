@@ -1,4 +1,5 @@
 import { CodexAttachmentsBridge } from "./codex-attachments";
+import type { CodexQueueBridge } from "./codex-queue";
 
 export interface WindowDestination {
   kind: "window";
@@ -76,7 +77,7 @@ export interface RecoveredAttentionDelivery {
   messageOutcome?: "rejected" | "released";
 }
 
-export interface AttentionBridge extends CodexAttachmentsBridge {
+export interface AttentionBridge extends CodexAttachmentsBridge, CodexQueueBridge {
   isAttentionMessagePending?(source: string, id: string): boolean;
   getAttentionTurnSettings?(source: string, id: string): Promise<import("./codex-turn-controls").CodexTurnSettings>;
   onRecoveredDelivery?(callback: (delivery: RecoveredAttentionDelivery) => void): () => void;

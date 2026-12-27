@@ -27,6 +27,8 @@ export function findCodexProcesses(processes: ProcessDescriptor[]): CodexProcess
       // A later-created parent is a recycled PID, not an ancestor.
       if (!parent || Date.parse(parent.startedAt) > Date.parse(child.startedAt)) break;
       seen.add(parent.pid);
+      // A tool spawned below another Codex runtime is not a second editor.
+      if (!vscode && /^codex\.exe$/i.test(parent.name)) break;
       if (isCode(parent.name)) { vscode ||= parent; main = parent; }
       child = parent;
     }
@@ -113,7 +115,10 @@ export class CodexDiscovery {
 
   async scan(): Promise<CodexScanResult> {
     if (this.closed) throw new Error("Codex discovery is closed.");
-    const matches = findCodexProcesses(await this.desktop.listProcesses());
+    // When Tray starts in a VS Code terminal, its own app-servers also have
+    // Code.exe ancestors. Their turns belong to the selected project window.
+    const matches = findCodexProcesses(await this.desktop.listProcesses())
+      .filter(match => match.codex.parentPid !== process.pid);
     const groups = new Map<number, CodexProcessMatch[]>();
     matches.forEach(match => {
       const group = groups.get(match.main.pid) || [];

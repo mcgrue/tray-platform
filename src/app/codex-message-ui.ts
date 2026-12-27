@@ -5,11 +5,13 @@ import { attachmentMessage, mountCodexAttachmentsUI, newAttachmentDraft } from "
 import { createCodexMessageInput } from "./codex-message-input";
 import { CodexTurnOptions } from "../shared/codex-turn-controls";
 import { mountCodexTurnControls } from "./codex-turn-controls-ui";
+import { mountQueue } from "./codex-queue-ui";
 
 const MONITOR_PR_CI_MESSAGE = "Monitor the PR's CI run on a 4 minute poll - if red, fix it; if green merge it";
 
 interface MessageUIOptions {
   phone?: boolean;
+  onQueueOnly?(value: boolean): void;
   onUnconfirmed?(hidden: boolean): void;
   onConfirmed?(sent: AttentionItem): Promise<string | undefined>;
 }
@@ -71,16 +73,31 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
   root.appendChild(editor);
   const attachmentUI = mountCodexAttachmentsUI(attachmentRoot, form, bridge, () => attachments, refresh);
   actions.prepend(attachmentUI.button);
+  const queue = mountQueue(actions, bridge, {
+    target: () => item.source === "codex" && item.codexSessionId && item.project && !item.approval
+      ? { kind: "inbox", id: item.id, updatedAt: item.updatedAt, sessionId: item.codexSessionId } : undefined,
+    clearOverrides: () => controls.setDraft(undefined),
+    draft: () => ({ text: input.value, plain: !attachments.files.length && !controls.getDraft(), overrides: !!controls.getDraft(),
+      blocked: sending || !!bridge.isAttentionMessagePending?.(item.source, item.id) }),
+    confirmed: () => { input.value = ""; error.textContent = ""; status.textContent = ""; },
+    refresh,
+  });
 
   function refresh() {
     editor.hidden = item.source !== "codex" || !bridge.sendAttentionMessage;
     const session = attentionCodexSession(item);
     const blocked = sending || !session || !!bridge.isAttentionMessagePending?.(item.source, item.id);
     input.disabled = sending || !session;
-    send.disabled = blocked || (!input.value.trim() && !attachments.files.length);
+    const queued = queue.update(item.state === "done");
+    options.onQueueOnly?.(queued);
+    send.hidden = queued;
+    if (monitorPrCi) monitorPrCi.hidden = queued;
+    if (hint) hint.hidden = queued;
+    controlsRoot.hidden = queued && !controls.getDraft();
+    send.disabled = queued || blocked || (!input.value.trim() && !attachments.files.length);
     if (controls.getDraft() && !controls.canSend()) send.disabled = true;
-    if (monitorPrCi) monitorPrCi.disabled = blocked || (!!controls.getDraft() && !controls.canSend());
-    attachmentUI.refresh(sending || !session);
+    if (monitorPrCi) monitorPrCi.disabled = queued || blocked || (!!controls.getDraft() && !controls.canSend());
+    attachmentUI.refresh((queued && !attachments.files.length) || sending || !session);
     controls.setBusy(sending || !session);
     const sendLabel = sending ? "Sending…" : completion ? "Send instruction" : "Send message";
     if (completion) {
@@ -184,5 +201,7 @@ export function mountCodexMessageUI(root: HTMLElement, bridge: AttentionBridge, 
   });
   refresh();
   void loadSettings();
-  return { update(next: AttentionItem) { item = next; refresh(); }, dispose() { disposed = true; recovered?.(); attachmentUI.dispose(); controls.dispose(); input.dispose(); } };
+  input.element.addEventListener("focus", () => queue.retry());
+  return { update(next: AttentionItem) { item = next; refresh(); }, refreshQueue: queue.inventoryChanged,
+    dispose() { disposed = true; queue.dispose(); recovered?.(); attachmentUI.dispose(); controls.dispose(); input.dispose(); } };
 }

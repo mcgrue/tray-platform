@@ -1,6 +1,8 @@
 import { promises as fs } from "fs";
 import path from "path";
-import { CodexInstance, CodexInstanceConversation, ProcessDescriptor } from "../shared/codex-instances";
+import os from "os";
+import { CodexActivityState, CodexInstance, CodexInstanceConversation, ProcessDescriptor } from "../shared/codex-instances";
+import { codexThreadActivity } from "./codex-activity";
 import { CodexMessageReceipt, confirmedMessage, isCodexSessionId } from "../shared/codex-message";
 import { CodexAppServer, CodexRpc, CodexServerRequestContext } from "./codex-app-server";
 import { findCodexProcesses } from "./codex-discovery";
@@ -11,6 +13,7 @@ import { CodexTurnCurrent, CodexTurnModel, CodexTurnNotStartedError, CodexTurnOp
 const identity = (instance: CodexInstance) => JSON.stringify([instance.codexPid, instance.codexStartedAt]);
 const normalized = (value: string) => value.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
 interface Runtime { client: CodexRpc; cwd: string; instance: CodexInstance; sessions: Set<string>; turns: Map<string, string>;
+  activity: Map<string, CodexActivityState>;
   output: Map<string, Map<string, string>>; settings: Map<string, CodexTurnCurrent>; created: Set<string>; }
 
 /** Saved project history and sessions owned by Tray, independent of recent execution logs. */
@@ -31,6 +34,38 @@ export class CodexProjectSessions {
   }) {}
 
   owns(sessionId: string) { return this.sessions.has(sessionId); }
+
+  /** Validate saved identity through the selected binary, without acquiring the writer. */
+  async queueClient(instance: CodexInstance, sessionId: string) {
+    const runtime = await this.runtime(instance);
+    if (!instance.workspace || normalized(await fs.realpath(instance.workspace)) !== normalized(runtime.cwd)) {
+      throw new Error("Refresh the project before queuing.");
+    }
+    const { client } = runtime;
+    const { thread } = await client.request("thread/read", { threadId: sessionId, includeTurns: false });
+    const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+    const root = normalized(path.resolve(home, "sessions")) + "/";
+    if (!thread || thread.id !== sessionId || typeof thread.cwd !== "string" || normalized(thread.cwd) !== normalized(runtime.cwd) ||
+      thread.ephemeral || thread.archived || typeof thread.path !== "string" || !normalized(path.resolve(thread.path)).startsWith(root) ||
+      !path.basename(thread.path).includes(sessionId) ||
+      (thread.environments?.length && !thread.environments.every((row: any) => row.environmentId === "local"))) {
+      throw new Error("Cannot verify this local Codex thread and profile.");
+    }
+    // Probe the selected build, not the unrelated codex.exe on PATH.
+    const queue = await client.request("thread/queue/list", { threadId: sessionId, limit: 100 });
+    if (!Array.isArray(queue?.data)) throw new Error("This Codex version cannot verify queued messages.");
+    return { client, queue: queue.data as Array<{ id: string; clientUserMessageId?: string }>, profile: root };
+  }
+
+  /** Only sessions sent through this exact window's live runtime count. */
+  activity(instance: CodexInstance): Map<string, CodexActivityState> {
+    const states = new Map<string, CodexActivityState>();
+    for (const [id, runtime] of this.sessions) {
+      const state = runtime.activity.get(id);
+      if (state && identity(runtime.instance) === identity(instance)) states.set(id, state);
+    }
+    return states;
+  }
 
   async turnSettings(instance: CodexInstance, sessionId: string): Promise<CodexTurnSettings> {
     const runtime = this.sessions.get(sessionId) || await this.runtime(instance);
@@ -186,7 +221,7 @@ export class CodexProjectSessions {
     if (!(await fs.stat(cwd)).isDirectory()) throw new Error("The project folder is unavailable.");
     if (this.closed) throw new Error("Codex project messaging is closed.");
     const runtime: Runtime = { client: undefined as any, cwd, instance, sessions: new Set(), turns: new Map(),
-      output: new Map(), settings: new Map(), created: new Set() };
+      output: new Map(), settings: new Map(), created: new Set(), activity: new Map() };
     const proposed = new Map<string, any>();
     const itemKey = (threadId: string, turnId: string, itemId: string) => JSON.stringify([threadId, turnId, itemId]);
     const callbacks = {
@@ -200,8 +235,21 @@ export class CodexProjectSessions {
           while (proposed.size > 128) proposed.delete(proposed.keys().next().value!);
         }
         if (method === "item/completed") proposed.delete(itemKey(id, params.turnId, params.item?.id));
-        if (method === "thread/closed") for (const key of proposed.keys()) if (JSON.parse(key)[0] === id) proposed.delete(key);
-        if (method === "turn/started") { runtime.turns.set(id, params.turn.id); runtime.output.set(id, new Map()); }
+        if (method === "thread/closed") {
+          runtime.activity.delete(id);
+          runtime.sessions.delete(id);
+          runtime.turns.delete(id);
+          runtime.output.delete(id);
+          if (this.sessions.get(id) === runtime) this.sessions.delete(id);
+          for (const key of proposed.keys()) if (JSON.parse(key)[0] === id) proposed.delete(key);
+        }
+        if (method === "thread/status/changed" && runtime.sessions.has(id)) {
+          runtime.activity.set(id, codexThreadActivity({ threadRuntimeStatus: params.status }));
+        }
+        if (method === "turn/started") {
+          runtime.activity.set(id, "working");
+          runtime.turns.set(id, params.turn.id); runtime.output.set(id, new Map());
+        }
         if (method === "item/agentMessage/delta" || (method === "item/completed" && params.item?.type === "agentMessage")) {
           const messages = runtime.output.get(id) || new Map<string, string>();
           const itemId = params.itemId || params.item?.id || "message";
@@ -212,7 +260,10 @@ export class CodexProjectSessions {
         }
         if (method === "turn/completed") {
           for (const key of proposed.keys()) if (JSON.parse(key)[0] === id && JSON.parse(key)[1] === params.turn.id) proposed.delete(key);
-          if (runtime.turns.get(id) === params.turn.id) runtime.turns.delete(id);
+          if (runtime.turns.get(id) === params.turn.id) {
+            runtime.turns.delete(id);
+            runtime.activity.set(id, "idle");
+          }
           const text = [...(runtime.output.get(id)?.values() || [])].join("\n\n").slice(-18000) || params.turn.error?.message || "Codex finished without a text response.";
           runtime.output.delete(id);
           this.options.completed?.(instance, id, params.turn.id, text, params.turn.status);

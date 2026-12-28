@@ -15,4 +15,24 @@ export function attentionCodexSession(item: AttentionItem): string | undefined {
   return isCodexSessionId(item.codexSessionId) ? item.codexSessionId : legacyCodexIdentity(item)?.session;
 }
 
-export interface CodexMessageReceipt { sessionId: string; turnId: string; delivery: "steered" | "started"; }
+export interface CodexMessageReceipt { sessionId: string; turnId: string; delivery: "steered" | "started"; warning?: string; }
+
+export class UnconfirmedDeliveryError extends Error {}
+export type InboxMessageResult = CodexMessageReceipt | { delivery: "unconfirmed"; warning: string };
+
+export function confirmedMessage(sessionId: string, turnId: unknown, delivery: CodexMessageReceipt["delivery"]): CodexMessageReceipt {
+  if (typeof turnId !== "string" || !turnId) {
+    throw new UnconfirmedDeliveryError("Codex did not confirm the message. Check the conversation before sending again.");
+  }
+  return { sessionId, turnId, delivery };
+}
+
+// Electron serializes thrown errors as plain text. Keep uncertainty explicit
+// across both inbox bridges without treating it as a successful receipt.
+export async function inboxMessageResult(send: Promise<CodexMessageReceipt>): Promise<InboxMessageResult> {
+  try { return await send; }
+  catch (error) {
+    if (error instanceof UnconfirmedDeliveryError) return { delivery: "unconfirmed", warning: error.message };
+    throw error;
+  }
+}

@@ -65,6 +65,8 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
   tabs.setAttribute("aria-label", "Attention views");
   const list = element("div");
   const empty = element("p");
+  const warnings = element("div");
+  const unconfirmed = new Map<string, HTMLElement>();
   const cards = new Map<string, { node: HTMLElement; expand(): void; update(item: AttentionItem): void; dispose(): void }>();
   const tabButtons = new Map<AttentionState, HTMLButtonElement>();
   let revealedKey = "";
@@ -73,35 +75,73 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
     tabButtons.set(state, tab);
     tabs.appendChild(tab);
   });
-  root.append(heading, status, error, tabs, empty, list);
+  root.append(heading, status, error, tabs, warnings, empty, list);
   root.dataset.attentionInbox = "true";
+
+  function clearWarning(key: string) {
+    unconfirmed.get(key)?.remove();
+    unconfirmed.delete(key);
+  }
+
+  // An older Tray host can serve a new web client before its next restart.
+  // Confirm that the original card is still pending before using its Done action.
+  async function onConfirmed(sent: AttentionItem) {
+    const key = attentionKey(sent);
+    const unchanged = (view: AttentionSnapshot) => view.items.some(entry =>
+      attentionKey(entry) === key && entry.state === "pending" && entry.updatedAt === sent.updatedAt);
+    if (disposed || sent.state !== "pending" || !unchanged(snapshot)) return;
+    try {
+      const before = revision;
+      const current = await bridge.getAttention();
+      if (disposed || !unchanged(snapshot)) return;
+      if (unchanged(current)) await bridge.setAttentionState(sent.source, sent.id, "done");
+      else if (before === revision) { revision++; snapshot = current; render(); }
+    } catch {
+      return "Message sent. Could not verify that the card moved to Done. Do not resend.";
+    }
+  }
 
   function card(initial: AttentionItem) {
     let item = initial;
     const node = element("article");
-    node.dataset.attentionKey = attentionKey(item);
+    const key = attentionKey(item);
+    node.dataset.attentionKey = key;
 
     const title = element("h3");
     const phone = options.navigation === "phone";
     const titleText = phone ? element("span") : title;
     const body = phone ? element("div") : node;
     const disclosure = phone ? button("", () => setExpanded(body.hidden)) : undefined;
+    const markDone = () => void perform(() => bridge.setAttentionState(item.source, item.id, "done"));
+    const done = button("Done", markDone);
+    const dismiss = phone ? button("", markDone) : undefined;
+    function updateDismiss() {
+      if (dismiss) {
+        dismiss.hidden = !body.hidden || done.hidden;
+        dismiss.disabled = done.disabled;
+      }
+    }
     function setExpanded(expanded: boolean) {
       if (!disclosure) return;
       body.hidden = !expanded; disclosure.setAttribute("aria-expanded", String(expanded));
+      updateDismiss();
     }
-    node.appendChild(title);
-    if (disclosure) {
+    if (disclosure && dismiss) {
       node.dataset.collapsibleAttention = "";
+      const header = element("header");
+      dismiss.dataset.attentionDismiss = "";
+      dismiss.title = "Move to Done";
+      dismiss.innerHTML = '<svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20"><path d="M4 4l12 12M16 4 4 16"/></svg>';
       body.dataset.attentionBody = ""; body.id = `attention-body-${++nextAttentionBodyId}`;
       disclosure.dataset.attentionDisclosure = ""; disclosure.setAttribute("aria-controls", body.id);
       titleText.dataset.attentionTitle = "";
       const chevron = element("span"); chevron.dataset.attentionChevron = ""; chevron.setAttribute("aria-hidden", "true");
       chevron.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="m6 3 5 5-5 5"/></svg>';
-      disclosure.append(titleText, chevron); title.appendChild(disclosure); node.appendChild(body);
+      disclosure.append(titleText, chevron); title.appendChild(disclosure);
+      header.append(dismiss, title); node.append(header, body);
       node.addEventListener("click", event => { if (event.target === node || event.target === title) disclosure.click(); });
       setExpanded(false);
-    }
+    } else node.appendChild(title);
     const metadata = element("p");
     metadata.dataset.muted = "";
     const origin = element("p");
@@ -131,7 +171,9 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
       failure.textContent = "";
       progress.textContent = "";
       refresh();
-      try { await work(); } catch (reason) { if (!disposed) failure.textContent = errorText(reason); }
+      try { await work(); } catch (reason) {
+        if (!disposed) { failure.textContent = errorText(reason); setExpanded(true); }
+      }
       finally { busy = false; if (!disposed) refresh(); }
     }
     const go = button("Go", () => void perform(async () => {
@@ -157,7 +199,6 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
       progress.textContent = navigationProgressText(update);
     });
     go.dataset.variant = "primary";
-    const done = button("Done", () => void perform(() => bridge.setAttentionState(item.source, item.id, "done")));
     const reopen = button("Reopen", () => void perform(() => bridge.setAttentionState(item.source, item.id, "pending")));
     if (!phone) actions.appendChild(go);
     actions.append(phoneLink, done, reopen);
@@ -174,7 +215,30 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
     const question = mountCodexQuestionUI(questionRoot, bridge, item, () => { questionLoaded = true; refresh(); }, markdownOptions);
     const messageRoot = element("section");
     body.appendChild(messageRoot);
-    const message = mountCodexMessageUI(messageRoot, bridge, item, { phone: options.navigation === "phone" });
+    const message = mountCodexMessageUI(messageRoot, bridge, item, { phone, onConfirmed,
+      onUnconfirmed(hidden) {
+        if (disposed || !cards.has(key)) return;
+        clearWarning(key);
+        if (hidden) {
+          const warning = element("p", `Delivery unconfirmed for ${attentionContent(item).title}. `);
+          warning.setAttribute("role", "alert");
+          const show = button("Show draft", () => {
+            clearWarning(key);
+            active = snapshot.items.find(entry => attentionKey(entry) === key)?.state || active;
+            render();
+            setExpanded(true);
+            const editor = messageRoot.querySelector("details");
+            if (editor) editor.open = true;
+            messageRoot.scrollIntoView({ block: "center" });
+          });
+          show.dataset.showDraft = "";
+          warning.appendChild(show);
+          unconfirmed.set(key, warning);
+          warnings.appendChild(warning);
+        }
+        render();
+      },
+    });
     const detailRoot = element("section");
     body.appendChild(detailRoot);
     const details = options.mountDetails?.(detailRoot, item);
@@ -185,6 +249,7 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
       titleText.textContent = content.title;
       titleText.toggleAttribute("data-thread-name", Boolean(item.codexThreadName));
       if (disclosure) titleText.title = content.title;
+      if (dismiss) dismiss.setAttribute("aria-label", `Dismiss ${content.title}`);
       metadata.textContent = [item.source, item.project, new Date(item.createdAt).toLocaleString()].filter(Boolean).join(" · ");
       if (renderedDescription !== content.description) {
         description.innerHTML = renderAttentionMarkdown(content.description, markdownOptions);
@@ -209,6 +274,7 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
       reopen.hidden = item.state === "pending";
       if (item.approval) done.hidden = reopen.hidden = true;
       [done, reopen].forEach(control => { control.disabled = busy; });
+      updateDismiss();
     }
     refresh();
     return { node, expand() { setExpanded(true); }, update(next: AttentionItem) { item = next; refresh(); approval.update(item); question.update(item); message.update(item); details?.update(item); }, dispose() { unsubscribeProgress?.(); approval.dispose(); question.dispose(); message.dispose(); details?.dispose(); } };
@@ -224,20 +290,23 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
     // A restored notification URL must not default the inbox to Done. History
     // can still be opened by selecting Done or an explicit notification request.
     const reveal = Boolean(target && (target.state === "pending" || requestRevision > 0) && revealToken !== revealedKey);
-    if (reveal && target) { active = target.state; revealedKey = revealToken; }
-    const pending = snapshot.items.filter(item => item.state === "pending").length;
+    if (reveal && target) { active = target.state; revealedKey = revealToken; clearWarning(targetKey); }
+    // Hide only in this client. Keep the mounted composer, attachments and
+    // delivery warning until the user restores the draft or checks delivery.
+    const shown = snapshot.items.filter(item => !unconfirmed.has(attentionKey(item)));
+    const pending = shown.filter(item => item.state === "pending").length;
     options.onPendingCount?.(pending);
     heading.textContent = `Attention inbox (${pending} pending)`;
     status.textContent = "";
     error.textContent = snapshot.error || "";
     tabButtons.forEach((tab, state) => {
-      tab.textContent = `${state[0].toUpperCase() + state.slice(1)} (${snapshot.items.filter(item => item.state === state).length})`;
+      tab.textContent = `${state[0].toUpperCase() + state.slice(1)} (${shown.filter(item => item.state === state).length})`;
       tab.setAttribute("aria-pressed", String(state === active));
     });
-    const items = visibleAttentionItems(snapshot.items, active);
+    const items = visibleAttentionItems(shown, active);
     empty.textContent = items.length ? "" : `No ${active} items.`;
     const existing = new Set(snapshot.items.map(attentionKey));
-    cards.forEach((entry, key) => { if (!existing.has(key)) { entry.dispose(); entry.node.remove(); cards.delete(key); } });
+    cards.forEach((entry, key) => { if (!existing.has(key)) { clearWarning(key); entry.dispose(); entry.node.remove(); cards.delete(key); } });
     const visible = new Set(items.map(attentionKey));
     cards.forEach((entry, key) => { entry.node.hidden = !visible.has(key); });
     items.forEach((item, index) => {

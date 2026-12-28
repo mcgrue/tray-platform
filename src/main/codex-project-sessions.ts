@@ -1,7 +1,7 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { CodexInstance, CodexInstanceConversation, ProcessDescriptor } from "../shared/codex-instances";
-import { CodexMessageReceipt, isCodexSessionId } from "../shared/codex-message";
+import { CodexMessageReceipt, confirmedMessage, isCodexSessionId } from "../shared/codex-message";
 import { CodexAppServer, CodexRpc, CodexServerRequestContext } from "./codex-app-server";
 import { findCodexProcesses } from "./codex-discovery";
 import { CodexMessage, codexMessageParts, validateCodexMessage } from "./codex-attachments";
@@ -121,11 +121,10 @@ export class CodexProjectSessions {
     if (active) {
       if (Object.keys(overrides).length) throw new CodexTurnNotStartedError("Codex is working. Wait for this turn to finish; your draft is preserved.");
       const result = await runtime.client.request("turn/steer", { threadId: sessionId, input, expectedTurnId: active });
-      if (typeof result?.turnId !== "string") throw new Error("Codex did not confirm the message. Check the conversation before sending again.");
-      return { sessionId, turnId: result.turnId, delivery: "steered" };
+      return confirmedMessage(sessionId, result?.turnId, "steered");
     }
     const result = await runtime.client.request("turn/start", { threadId: sessionId, input, ...overrides });
-    if (typeof result?.turn?.id !== "string") throw new Error("Codex did not confirm the message. Check the conversation before sending again.");
+    const receipt = confirmedMessage(sessionId, result?.turn?.id, "started");
     if (Object.keys(overrides).length) {
       const prior = runtime.settings.get(sessionId) || {};
       runtime.settings.set(sessionId, { ...prior, ...("model" in overrides ? { model: overrides.model } : {}),
@@ -133,7 +132,7 @@ export class CodexProjectSessions {
         ...("collaborationMode" in overrides ? { mode: overrides.collaborationMode!.mode,
           model: overrides.collaborationMode!.settings.model, effort: overrides.collaborationMode!.settings.reasoning_effort } : {}) });
     }
-    return { sessionId, turnId: result.turn.id, delivery: "started" };
+    return receipt;
   }
 
   private async readTurnSettings(runtime: Runtime, sessionId: string): Promise<CodexTurnSettings> {

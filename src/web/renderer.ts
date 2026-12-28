@@ -11,7 +11,7 @@ const header = mountWebHeader();
 const bridge = new WebAttentionBridge(value => {
   online = value;
   header.connection(value, value ? "Connected to your desktop" : "Disconnected — showing the last view. Check Tailscale and that your desktop is awake.");
-}, () => { byId("delivery").hidden = !bridge.pendingCount; });
+}, () => { byId("delivery").hidden = !bridge.pendingCount; byId("delivery-status").textContent = ""; });
 byId("delivery").hidden = !bridge.pendingCount;
 const requestedItem = () => {
   try {
@@ -50,7 +50,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) void
 const retry = setInterval(() => { if (!document.hidden && !online) void reconnect(); }, 10000);
 window.addEventListener("beforeunload", () => { clearInterval(retry); dispose(); disposeInstances(); tabs.dispose(); header.dispose(); bridge.close(); });
 byId("check-delivery").onclick = async () => {
-  try { await bridge.checkDeliveries(); byId("delivery-status").textContent = bridge.pendingCount ? "Still unconfirmed. Check the Codex conversation before sending again." : "Delivery confirmed. Refresh the question if needed."; }
+  try { await bridge.checkDeliveries(); byId("delivery-status").textContent = bridge.pendingCount ? "Still unconfirmed. Check the Codex conversation before sending again." : ""; }
   catch (error) { byId("delivery-status").textContent = (error as Error).message; }
 };
 byId("reset-delivery").onclick = () => {

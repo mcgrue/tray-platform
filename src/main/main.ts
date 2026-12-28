@@ -25,6 +25,7 @@ import { createCodexInstancesApi } from "./codex-instances-api";
 import { CodexAttention } from "./codex-attention";
 import { watchCodexThreadNames } from "./codex-thread-names";
 import { CodexMessageService } from "./codex-message-service";
+import { inboxMessageResult } from "../shared/codex-message";
 import { CodexQuestionService } from "./codex-question-service";
 import { externalLinkHandler } from "./external-links";
 import { attentionOperations } from "./attention-operations";
@@ -233,7 +234,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
       throw new Error("Messages must be sent from the attention inbox.");
     }
     const resolved = await codexAttachments.message(message, "desktop");
-    return options ? operations.message(source, id, resolved, options as any) : operations.message(source, id, resolved);
+    return inboxMessageResult(options ? operations.message(source, id, resolved, options as any) : operations.message(source, id, resolved));
   });
   ipcMain.handle("attention-turn-settings", (event, source: string, id: string) => {
     requireInbox(event); return operations.turnSettings(source, id);

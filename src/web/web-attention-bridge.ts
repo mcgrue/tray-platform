@@ -159,9 +159,11 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
     if (this.checking) return this.checking;
     this.checking = (async () => {
       for (const [route, id] of this.pending) {
-        if (this.inFlight.has(id)) continue;
+        // Instance composers invalidate the original send revision when a
+        // successful receipt arrives first. Inbox controls wait for the POST.
+        if (this.inFlight.has(id) && !route.startsWith("/api/codex-instances/")) continue;
         const receipt = await this.request<Receipt>(`/api/requests/${id}`);
-        if (this.pending.get(route) !== id) continue;
+        if (this.pending.get(route) !== id || (this.inFlight.has(id) && receipt.state !== "succeeded")) continue;
         if (receipt.state === "succeeded" || receipt.state === "rejected") {
           this.pending.delete(route);
           const match = /^\/api\/attention\/([^/]+)\/([^/]+)\/(messages|answers|approvals)$/.exec(route);

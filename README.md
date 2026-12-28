@@ -171,6 +171,30 @@ against the installed runtime with isolated history and a local fixture provider
 The background runtime uses the documented
 [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server).
 
+### Synced message drafts
+
+Tray saves unsent text for **New instruction**, **Message Codex** and the
+instance composer. Open the same card or project on desktop or phone to
+continue. A project draft remembers its chosen conversation. If the process
+restarted or the conversation disappeared, choose a destination again before
+sending. Structured answers, turn overrides and file contents stay local.
+Reselect files or choose **Continue without files** on a restored draft.
+
+Draft edits sync after a short pause. If two devices edit concurrently, choose
+**Keep mine** or **Use synced draft**. Delivery clears only the revision sent.
+Reopening, retrying a draft save or reconnecting never submits a message.
+Check Codex before retrying an unconfirmed delivery.
+
+The desktop stores draft text in `codex-drafts.json` under its user-data
+directory. The limit is 256 drafts or 4 MiB. Unsynced changes use desktop
+local storage or phone tab session storage when available. Keep the tab open
+if a save fails. With one allowed Tailscale login, that login shares desktop
+drafts. With several, set `draftUser` in `web-config.json` to the owner's
+allowed login to enable sync for that user only.
+
+Run `node node_modules/electron/cli.js dev-infrastructure/smoke-synced-drafts.cjs`
+after building to check both clients in isolation.
+
 ### Queue follow-up
 
 When direct delivery is unavailable, **Queue follow-up** appears in the
@@ -182,8 +206,8 @@ for an immediate reply, a structured question or an approval.
 **Queued** means Codex accepted the request for later. Pickup can wait for a
 busy turn to finish or for you to reopen the conversation. Tray keeps checking
 after a restart. It moves the original card to Done only when the exact
-client message ID appears in that thread and the card is unchanged. Keep an
-edited draft before reloading. If delivery is unconfirmed, use **Check queue**
+client message ID appears in that thread and the card is unchanged. If delivery is
+unconfirmed, use **Check queue**
 and inspect the conversation before sending again. Tray never resubmits it.
 The queue ledger in `codex-queue.json` stores IDs and a fingerprint without
 the message text. Only one outstanding follow-up is allowed per thread.
@@ -418,7 +442,7 @@ that item's conversation, steers an active turn, or starts a follow-up when idle
 On desktop and phone, Tray moves the sending card to **Done** as soon as Codex
 confirms delivery, even without a dismissal hook. A rejected send leaves the
 card and draft open. If delivery is uncertain, Tray hides the card on the
-sending device and keeps the draft in memory. Use **Show draft** in the
+sending device and keeps the draft. Use **Show draft** in the
 warning to restore it without sending anything. On the phone, **Check delivery**
 can confirm the send or restore a rejected draft. A free-form message from a
 question card dismisses the card without submitting a structured answer to Codex.

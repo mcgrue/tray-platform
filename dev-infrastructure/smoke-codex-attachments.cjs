@@ -61,13 +61,18 @@ async function checkActions(window, selector) {
   assert(await evaluate(window, selector => {
     const composer = document.querySelector(selector), row = composer.querySelector("[data-composer-actions]"),
       attach = row.querySelector("[data-attach-files]"), send = row.querySelector('button[type="submit"]');
-    const a = attach.getBoundingClientRect(), b = send.getBoundingClientRect(), r = row.getBoundingClientRect();
+    const preset = row.querySelector("[data-monitor-pr-ci]");
+    const completion = !!send.matches("[data-send-instruction]");
+    if (!!preset !== completion) return false;
+    const buttons = (completion ? [attach, preset, send] : [attach, send]).map(button => button.getBoundingClientRect());
+    const b = send.getBoundingClientRect(), r = row.getBoundingClientRect();
     let pickerOpened = false;
     composer.querySelector('input[type="file"]').addEventListener("click", event => { event.preventDefault(); pickerOpened = true; }, { once: true });
     attach.click();
     return pickerOpened && attach.getAttribute("aria-label") === "Attach files or images" &&
-      Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) < 1 && Math.abs(b.right - r.right) < 1 &&
-      Math.abs(b.left - a.right - 8) < 1 && !composer.textContent.includes("Drop files or paste images");
+      buttons.every((box, index) => box.width > 0 && Math.abs((box.top + box.bottom - b.top - b.bottom) / 2) < 1 &&
+        (!index || Math.abs(box.left - buttons[index - 1].right - 8) < 1)) &&
+      Math.abs(b.right - r.right) < 1 && !composer.textContent.includes("Drop files or paste images");
   }, selector), "Paperclip and send share a right-aligned row; paperclip opens picker without reminder text");
 }
 async function checkPreviews(window, selector, name) {
@@ -114,6 +119,14 @@ async function run() {
     const stop = runtime.onNotification(callbacks.notification);
     return { request: async (method, params) => { if (["turn/start", "turn/steer"].includes(method)) delivered.push({ method, params }); return runtime.rpc(method, params); }, close: stop };
   };
+  async function reopenConfirmedCard() {
+    await wait("confirmed card moved to Done", () => attention.get("codex", inboxId)?.state === "done");
+    await attention.setState("codex", inboxId, "pending");
+    for (const client of [desktop, phone]) {
+      await wait("reopened card in Pending", () => evaluate(client, selector =>
+        document.querySelector(selector)?.closest("article").hidden === false, inboxComposer));
+    }
+  }
   const config = { origin: "", port: 0, allowedUsers: ["fixture"] };
   const receipts = new WebReceipts(path.join(directory, "receipts.json")); await receipts.initialize();
   push = new WebPushService(path.join(directory, "push.json"), "https://fixture.ts.net", async () => {}, ["fixture"]); await push.initialize(attention.list());
@@ -164,6 +177,7 @@ async function run() {
   await type(desktop, inboxComposer, "Desktop follow-up"); await send(desktop, inboxComposer);
   await wait("desktop inbox delivered", async () => (await state(desktop, inboxComposer)).count === 0);
   await wait("desktop follow-up complete", () => runtime.completed.size === 2);
+  await reopenConfirmedCard();
 
   await openInstance(phone); await attach(phone, instanceComposer, [files[0]]); await attach(phone, instanceComposer, [files[1]], "paste"); await checkActions(phone, instanceComposer);
   await checkPreviews(phone, instanceComposer, "phone-instance"); await send(phone, instanceComposer);
@@ -189,6 +203,7 @@ async function run() {
   await wait("receipt clears exact sent draft", async () => (await state(phone, inboxComposer)).count === 0 && (await state(phone, inboxComposer)).text === "");
   assert.equal(delivered.length, 4, "Receipt reconciliation does not resend files or message");
   await wait("phone follow-up complete", () => runtime.completed.size === 4);
+  await reopenConfirmedCard();
 
   await attach(phone, inboxComposer, [{ name: "broken.png", type: "image/png", base64: source }]); await send(phone, inboxComposer);
   await wait("bad image feedback", async () => (await state(phone, inboxComposer)).error.includes("cannot be decoded"));
@@ -226,6 +241,7 @@ async function run() {
 
   runtime.holdNextResponse(); await openInbox(desktop); await type(desktop, inboxComposer, "Start held turn"); await send(desktop, inboxComposer);
   await wait("held turn started", async () => delivered.length === 5 && (await state(desktop, inboxComposer)).text === "" && JSON.stringify(runtime.requests).includes("Start held turn"));
+  await reopenConfirmedCard();
   await attach(desktop, inboxComposer, [files[1]]); await type(desktop, inboxComposer, "Steer with image"); await send(desktop, inboxComposer);
   await wait("image steer accepted", async () => delivered.length === 6 && (await state(desktop, inboxComposer)).count === 0);
   assert.equal(delivered[5].method, "turn/steer");

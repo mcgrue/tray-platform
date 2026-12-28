@@ -7,6 +7,9 @@ function subscribe(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld("ipcComms", {
+  getCodexDrafts: () => ipcRenderer.invoke("codex-drafts"),
+  saveCodexDraft: edit => ipcRenderer.invoke("codex-draft-save", edit),
+  onCodexDraftsChanged: callback => subscribe("codex-drafts-changed", callback),
   codexFollowUp: request => ipcRenderer.invoke("codex-follow-up", request),
   uploadCodexAttachment: (upload) => ipcRenderer.invoke("codex-attachment-upload", upload),
   getCodexInstances: () => ipcRenderer.invoke("codex-instances-list"),

@@ -5,7 +5,8 @@ export function mountQueue(actions: HTMLElement, bridge: CodexQueueBridge, optio
   target(): FollowUpTarget | undefined;
   draft(): { text: string; plain: boolean; blocked: boolean; overrides: boolean };
   clearOverrides(): void;
-  confirmed(): void;
+  capture(): number | undefined;
+  confirmed(version?: number): void;
   refresh(): void;
 }) {
   const button = document.createElement("button");
@@ -19,7 +20,7 @@ export function mountQueue(actions: HTMLElement, bridge: CodexQueueBridge, optio
   let key = "", revision = 0, pending = "", checking = false, enabled = false, disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let notice = "", failedRoute = false, inventoryChanged = false;
-  const drafts = new Map<string, string>();
+  const drafts = new Map<string, { text: string; version?: number }>();
   const storageKey = () => "tray-queue:" + key;
   function render() {
     const { text, plain, blocked, overrides } = options.draft();
@@ -45,7 +46,8 @@ export function mountQueue(actions: HTMLElement, bridge: CodexQueueBridge, optio
     } else {
       if (result.state === "confirmed") {
         const draft = options.draft();
-        if (draft.plain && drafts.get(result.requestId) === draft.text) options.confirmed();
+        const sent = drafts.get(result.requestId);
+        if (draft.plain && sent?.text === draft.text) options.confirmed(sent.version);
         notice = "Follow-up delivered.";
       } else if (result.state === "rejected") {
         notice = result.reason;
@@ -93,7 +95,7 @@ export function mountQueue(actions: HTMLElement, bridge: CodexQueueBridge, optio
     const requestId = Date.now() + "-" + crypto.randomUUID();
     try { sessionStorage.setItem(storageKey(), requestId); }
     catch { notice = "Cannot save the request ID. Nothing was sent."; render(); return; }
-    pending = requestId; drafts.set(requestId, draft.text);
+    pending = requestId; drafts.set(requestId, { text: draft.text, version: options.capture() });
     checking = true; notice = "Queuing…"; options.refresh();
     let result: FollowUpResult;
     try { result = await bridge.codexFollowUp({ action: "enqueue", requestId, target, text: draft.text }); }

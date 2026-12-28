@@ -1,4 +1,5 @@
 import { CodexAttachmentsBridge } from "./codex-attachments";
+import type { CodexQueueBridge } from "./codex-queue";
 
 export type CodexActivityState = "working" | "waiting" | "idle" | "unknown";
 /** Bounded diagnostics only; never expose IPC payloads or conversation contents. */
@@ -33,7 +34,7 @@ export interface CodexInstancesSnapshot {
   warning?: string;
 }
 
-export interface CodexInstancesBridge extends CodexAttachmentsBridge {
+export interface CodexInstancesBridge extends CodexAttachmentsBridge, CodexQueueBridge {
   getCodexInstanceTurnSettings?(target: CodexInstanceTarget, conversationId: string): Promise<import("./codex-turn-controls").CodexTurnSettings>;
   getCodexInstances(): Promise<CodexInstancesSnapshot>;
   refreshCodexInstances(): Promise<CodexInstancesSnapshot>;

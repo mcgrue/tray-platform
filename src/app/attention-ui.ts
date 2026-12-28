@@ -51,7 +51,9 @@ export interface AttentionUIOptions {
   onPendingCount?: (count: number) => void;
 }
 
-export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, options: AttentionUIOptions = {}): () => void {
+export function mountAttentionUI(root: HTMLElement,
+  bridge: AttentionBridge & Partial<Pick<import("../shared/codex-instances").CodexInstancesBridge, "onCodexInstancesChanged">>,
+  options: AttentionUIOptions = {}): () => void {
   let disposed = false;
   let revision = 0;
   let active: AttentionState = "pending";
@@ -67,7 +69,7 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
   const empty = element("p");
   const warnings = element("div");
   const unconfirmed = new Map<string, HTMLElement>();
-  const cards = new Map<string, { node: HTMLElement; expand(): void; update(item: AttentionItem): void; dispose(): void }>();
+  const cards = new Map<string, { node: HTMLElement; expand(): void; refreshQueue(): void; update(item: AttentionItem): void; dispose(): void }>();
   const tabButtons = new Map<AttentionState, HTMLButtonElement>();
   let revealedKey = "";
   (["pending", "done"] as AttentionState[]).forEach(state => {
@@ -215,7 +217,7 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
     const question = mountCodexQuestionUI(questionRoot, bridge, item, () => { questionLoaded = true; refresh(); }, markdownOptions);
     const messageRoot = element("section");
     body.appendChild(messageRoot);
-    const message = mountCodexMessageUI(messageRoot, bridge, item, { phone, onConfirmed,
+    const message = mountCodexMessageUI(messageRoot, bridge, item, { phone, onConfirmed, onQueueOnly: question.setQueueOnly,
       onUnconfirmed(hidden) {
         if (disposed || !cards.has(key)) return;
         clearWarning(key);
@@ -277,7 +279,9 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
       updateDismiss();
     }
     refresh();
-    return { node, expand() { setExpanded(true); }, update(next: AttentionItem) { item = next; refresh(); approval.update(item); question.update(item); message.update(item); details?.update(item); }, dispose() { unsubscribeProgress?.(); approval.dispose(); question.dispose(); message.dispose(); details?.dispose(); } };
+    return { node, expand() { setExpanded(true); }, refreshQueue: message.refreshQueue,
+      update(next: AttentionItem) { item = next; refresh(); approval.update(item); question.update(item); message.update(item); details?.update(item); },
+      dispose() { unsubscribeProgress?.(); approval.dispose(); question.dispose(); message.dispose(); details?.dispose(); } };
   }
 
   function render() {
@@ -325,6 +329,14 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
   }
 
   const unsubscribe = bridge.onAttentionChanged(next => { revision++; snapshot = next; render(); });
+  // Inventory can take longer than the first inbox render. Retry failed
+  // route checks once per completed scan, ignoring activity-only updates.
+  let scannedAt: number | undefined;
+  const unsubscribeInventory = bridge.onCodexInstancesChanged?.(next => {
+    if (disposed || next.scanning || !next.scannedAt || scannedAt === next.scannedAt) return;
+    scannedAt = next.scannedAt;
+    cards.forEach(card => { if (!card.node.hidden) card.refreshQueue(); });
+  });
   const unsubscribeShow = bridge.onShowAttention?.(() => {
     active = "pending";
     render();
@@ -337,5 +349,5 @@ export function mountAttentionUI(root: HTMLElement, bridge: AttentionBridge, opt
     render();
   }).catch(reason => { if (!disposed && revision === initialRevision) { status.textContent = ""; error.textContent = errorText(reason); } });
 
-  return () => { disposed = true; unsubscribe(); unsubscribeShow?.(); cards.forEach(entry => entry.dispose()); cards.clear(); root.replaceChildren(); };
+  return () => { disposed = true; unsubscribe(); unsubscribeShow?.(); unsubscribeInventory?.(); cards.forEach(entry => entry.dispose()); cards.clear(); root.replaceChildren(); };
 }

@@ -192,12 +192,15 @@ export class AttentionService {
     });
   }
 
-  setState(source: string, id: string, state: AttentionState): Promise<void> {
+  setState(source: string, id: string, state: AttentionState, expected?: { updatedAt: number; sessionId: string }): Promise<void> {
     return this.mutate(async items => {
       validateAttentionIdentity(source, id);
       if (!["pending", "done"].includes(state)) throw new AttentionError("Invalid attention state");
       const item = items.find(item => item.source === source && item.id === id);
       if (!item) throw new AttentionError("Attention item not found", 404);
+      if (expected && (item.state !== "pending" || item.updatedAt !== expected.updatedAt || item.codexSessionId !== expected.sessionId)) {
+        return { result: undefined, sounds: [] };
+      }
       if (item.approval) throw new AttentionError("Resolve approval requests using their approval controls.", 409);
       item.state = state; item.updatedAt = this.now();
       return { result: undefined, sounds: [] };

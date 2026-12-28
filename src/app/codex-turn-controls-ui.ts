@@ -4,7 +4,7 @@ function showChoices(select: HTMLSelectElement, choices: HTMLOptionElement[], in
   override: string | undefined, fallback = "Use conversation setting") {
   const selected = override ?? inherited ?? "";
   if (selected && !choices.some(choice => choice.value === selected)) {
-    const unavailable = new Option(selected, selected);
+    const unavailable = new Option(override ? selected + " (unavailable)" : selected, selected);
     unavailable.disabled = true;
     choices.push(unavailable);
   }

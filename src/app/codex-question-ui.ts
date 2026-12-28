@@ -5,7 +5,7 @@ import { AttentionMarkdownOptions, renderAttentionMarkdown } from "./attention-m
 
 export function mountCodexQuestionUI(root: HTMLElement, bridge: AttentionBridge, initial: AttentionItem, onLoaded?: () => void,
   markdownOptions: AttentionMarkdownOptions = {}) {
-  let item = initial, disposed = false, loading = false, loaded = false, sending = false;
+  let item = initial, disposed = false, loading = false, loaded = false, sending = false, queueOnly = false;
   let questions: CodexQuestion[] = [];
   const fields = new Map<number, HTMLTextAreaElement>();
   const controls: Array<HTMLButtonElement | HTMLTextAreaElement> = [];
@@ -26,7 +26,10 @@ export function mountCodexQuestionUI(root: HTMLElement, bridge: AttentionBridge,
   status.setAttribute("role", "status");
   const error = document.createElement("p");
   error.setAttribute("role", "alert");
-  form.append(prompts, send, retry, status, error);
+  const guidance = document.createElement("p");
+  guidance.dataset.queueQuestion = "";
+  guidance.textContent = "Answer in Codex. A queued follow-up starts a later turn and cannot answer this question.";
+  form.append(guidance, prompts, send, retry, status, error);
   editor.append(summary, form);
   root.appendChild(editor);
 
@@ -36,8 +39,9 @@ export function mountCodexQuestionUI(root: HTMLElement, bridge: AttentionBridge,
   function refresh() {
     editor.hidden = !hasCodexAsyncQuestion(item) || !bridge.getAttentionQuestion || !bridge.answerAttentionQuestion;
     const disabled = loading || sending || item.state === "done";
-    controls.forEach(control => { control.disabled = disabled; });
-    send.disabled = disabled || !loaded || ![...fields.values()].some(field => field.value.trim());
+    guidance.hidden = !queueOnly || item.state === "done" || (loaded && !fields.size);
+    controls.forEach(control => { control.disabled = disabled || (queueOnly && control.tagName === "BUTTON"); });
+    send.disabled = disabled || queueOnly || !loaded || ![...fields.values()].some(field => field.value.trim());
     send.hidden = loaded && !fields.size;
     send.textContent = sending ? "Sending answers…" : fields.size > 1 ? "Send answers" : "Send answer";
     retry.hidden = loading || item.state === "done" || (loaded && !error.textContent);
@@ -105,7 +109,7 @@ export function mountCodexQuestionUI(root: HTMLElement, bridge: AttentionBridge,
   }
 
   async function submit(selected?: CodexQuestionAnswer[]) {
-    if (disposed || loading || sending || item.state === "done" || !loaded || !bridge.answerAttentionQuestion) return;
+    if (disposed || loading || sending || queueOnly || item.state === "done" || !loaded || !bridge.answerAttentionQuestion) return;
     const answers = selected || [...fields].filter(([, field]) => field.value.trim()).map(([index, field]) => ({ index, answer: field.value }));
     if (!answers.length || answers.some(answer => !fields.has(answer.index))) return;
     sending = true; error.textContent = ""; status.textContent = "Sending answers to Codex…"; refresh();
@@ -128,5 +132,9 @@ export function mountCodexQuestionUI(root: HTMLElement, bridge: AttentionBridge,
   });
   refresh();
   if (!editor.hidden && editor.open) void load();
-  return { update(next: AttentionItem) { item = next; refresh(); }, dispose() { disposed = true; recovered?.(); } };
+  return {
+    setQueueOnly(value: boolean) { if (queueOnly !== value) { queueOnly = value; refresh(); } },
+    update(next: AttentionItem) { item = next; refresh(); },
+    dispose() { disposed = true; recovered?.(); },
+  };
 }

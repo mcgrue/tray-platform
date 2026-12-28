@@ -18,3 +18,6 @@ electronbuild-output/
 yarn-error.log
 .vscode
 .mcp-debug-tools
+# Isolated Codex pilot build output
+integrations/codex/live-pilot/bin/
+integrations/codex/live-pilot/obj/

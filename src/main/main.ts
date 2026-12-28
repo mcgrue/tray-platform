@@ -32,6 +32,7 @@ import { attentionOperations } from "./attention-operations";
 import { startAttentionWeb } from "./attention-web";
 import { CodexInstanceMessages } from "./codex-instance-messages";
 import { CodexProjectSessions } from "./codex-project-sessions";
+import { CodexFollowUps } from "./codex-follow-ups";
 import { createCodexCompletionResume } from "./codex-completion-resume";
 import { CodexApprovalService } from "./codex-approval-service";
 import { CodexAttachments } from "./codex-attachments";
@@ -87,6 +88,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
   const desktop = new DesktopService({ openUrl: (link) => shell.openExternal(link), appPid: process.pid });
   const codexDiscovery = new CodexDiscovery(desktop);
   const codexInstances = new CodexInstanceService({ scan: () => codexDiscovery.scan(), activity: new CodexActivity({
+    projectActivity: instance => codexProjects.activity(instance),
     verifyProcesses: instances => desktop.areProcessesRunning(instances.map(instance => ({ pid: instance.codexPid, startedAt: instance.codexStartedAt }))),
   }) });
   const codexAttention = new CodexAttention(desktop, codexInstances);
@@ -123,6 +125,16 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     });
   const codexInstanceMessages = new CodexInstanceMessages({ inventory: codexInstances, messages: codexMessages, projects: codexProjects,
     verifyProcesses: identities => desktop.areProcessesRunning(identities) });
+  const followUps = new CodexFollowUps(path.join(app.getPath("userData"), "codex-queue.json"), {
+    projects: codexProjects, attention, instances: () => codexInstances.list().instances, messages: codexInstanceMessages,
+    direct: id => codexMessages.directAvailable(id),
+    verify: row => desktop.areProcessesRunning([{ pid: row.codexPid, startedAt: row.codexStartedAt },
+      { pid: row.vscodePid, startedAt: row.vscodeStartedAt }]),
+  });
+  await followUps.initialize().catch(() => {
+    followUps.close();
+    console.error("Cannot load Codex queue receipts. Queuing is disabled. Check codex-queue.json.");
+  });
   const codexQuestions = new CodexQuestionService(codexMessages);
   const operations = attentionOperations(attention, codexMessages, codexQuestions, codexApprovals);
   const unsubscribeCodex = codexInstances.onChanged(snapshot => {
@@ -244,6 +256,9 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
       throw new Error("Questions must be answered from the attention inbox.");
     }
   };
+  ipcMain.handle("codex-follow-up", (event, request) => {
+    requireInbox(event); return followUps.handle("desktop", request);
+  });
   ipcMain.handle("codex-attachment-upload", (event, upload) => {
     requireInbox(event); return codexAttachments.upload(upload, "desktop");
   });
@@ -346,7 +361,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     sayWords: (text) => sendAudio("say-words", text),
   });
   const web = await startAttentionWeb(app.getPath("userData"), path.join(__dirname, "../web"), attention, operations,
-    { instances: codexInstances, messages: codexInstanceMessages }, codexAttachments)
+    { instances: codexInstances, messages: codexInstanceMessages, followUps }, codexAttachments)
     .catch(error => { console.error("Attention PWA unavailable:", error.message); return undefined; });
   // Subscribe the push service before the first health incident is published.
   hookHealth?.start();
@@ -358,6 +373,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     unsubscribeBookmarks();
     unsubscribeCodex();
     hookHealth?.close();
+    followUps.close();
     codexInstances.close();
     codexDiscovery.close();
     codexMessages.close();
@@ -372,7 +388,7 @@ export const applicationReady = singleInstance ? app.whenReady().then(async () =
     server.close();
     web?.close();
   });
-  return { attention, desktop, mainWindow, tray, server, shortcuts, navigatePending, bookmarks, captureBookmarks, codexInstances, codexMessages, codexInstanceMessages, codexProjects, codexApprovals, codexAttachments };
+  return { attention, desktop, mainWindow, tray, server, shortcuts, navigatePending, bookmarks, captureBookmarks, codexInstances, codexMessages, codexInstanceMessages, codexProjects, codexApprovals, codexAttachments, followUps };
 }) : Promise.resolve(undefined);
 
 applicationReady.catch((error) => {

@@ -64,7 +64,7 @@ async function run() {
         bold: prompt.querySelector("strong").textContent, bullets: prompt.querySelectorAll("li").length,
         blocks: Boolean(prompt.querySelector("blockquote") && prompt.querySelector("pre code") && prompt.querySelector("table")),
         unsafe: prompt.querySelectorAll("img,script,[onerror],a[href^='javascript:']").length,
-        overflow: document.documentElement.scrollWidth > innerWidth, previewHidden: card.querySelector(":scope > .attention-markdown").hidden };
+        overflow: document.documentElement.scrollWidth > innerWidth, previewHidden: (card.querySelector("[data-attention-body]") || card).querySelector(":scope > .attention-markdown").hidden };
     }), { title: "Markdown demo", heading: "Does this render correctly?", bold: "Bold", bullets: 2, blocks: true, unsafe: 0, overflow: false, previewHidden: true });
     const href = await evaluate(window, () => document.querySelector("[data-codex-question-prompt] [data-local-file-link]").getAttribute("href"));
     assert(href.startsWith(name === "desktop" ? "file:///" : "/api/attention/codex/"));

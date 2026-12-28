@@ -33,6 +33,14 @@ export class CodexInstanceMessages {
     return conversations;
   }
 
+  async queueInstance(target: CodexInstanceTarget, conversationId: string): Promise<CodexInstance> {
+    const instance = await this.resolveInstance(target);
+    if (!isCodexSessionId(conversationId) || !this.offered.has(key(target, conversationId))) {
+      throw new Error("Refresh conversations before queuing.");
+    }
+    return instance;
+  }
+
   async turnSettings(target: CodexInstanceTarget, conversationId: string): Promise<CodexTurnSettings> {
     if (conversationId !== "" && !isCodexSessionId(conversationId)) throw new Error("Select a Codex conversation.");
     const instance = await this.resolveInstance(target);

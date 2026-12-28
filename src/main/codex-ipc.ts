@@ -1,7 +1,18 @@
 import * as net from "net";
+import { CodexTurnNotStartedError } from "../shared/codex-turn-controls";
 import { randomUUID } from "crypto";
 
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
+// Pilot only. Never replace the global router or redirect a normal Tray profile.
+function ipcEndpoint() {
+  const pilot = process.env.TRAY_CODEX_PILOT_PIPE;
+  if (process.platform === "win32" && process.env.TRAY_PLATFORM_USER_DATA &&
+    process.env.CODEX_HOME && pilot && /^tray-codex-pilot-[a-f0-9]{32}$/.test(pilot)) {
+    return "\\\\.\\pipe\\" + pilot;
+  }
+  return "\\\\.\\pipe\\codex-ipc";
+}
 export interface CodexIpcResponse {
   type: "response";
   requestId: string;
@@ -33,7 +44,7 @@ export class CodexIpcClient {
   private closed = false;
   private pending = new Map<string, { resolve(value: CodexIpcResponse): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
 
-  constructor(private readonly endpoint = "\\\\.\\pipe\\codex-ipc", private readonly timeoutMs = 15000,
+  constructor(private readonly endpoint = ipcEndpoint(), private readonly timeoutMs = 15000,
     private readonly onBroadcast?: (message: CodexIpcBroadcast) => void) {}
 
   /** Status observers may follow an existing stream; this never acquires ownership. */
@@ -48,12 +59,14 @@ export class CodexIpcClient {
     if (this.closed || this.socket) throw new Error("Codex connection is already used.");
     await new Promise<void>((resolve, reject) => {
       const socket = this.socket = net.createConnection(this.endpoint);
-      const timer = setTimeout(() => { reject(new Error("Cannot connect to Codex. Open its conversation and try again.")); this.close(); }, this.timeoutMs);
+      const timer = setTimeout(() => { reject(new CodexTurnNotStartedError("Cannot connect to Codex. No message was sent.")); this.close(); }, this.timeoutMs);
       socket.once("connect", () => { clearTimeout(timer); resolve(); });
       socket.on("error", () => {
         clearTimeout(timer);
-        const error = new Error("Codex connection failed. Open its conversation and try again.");
-        reject(error); this.fail(error);
+        // Only the connect promise is a definite refusal. A later socket
+        // error may have followed a successful write.
+        reject(new CodexTurnNotStartedError("Codex connection failed. No message was sent. Use Queue follow-up or open Codex."));
+        this.fail(new Error("Codex disconnected. Check delivery before sending again."));
       });
       socket.on("close", () => { clearTimeout(timer); reject(new Error("Codex disconnected.")); this.fail(new Error("Codex disconnected; delivery could not be confirmed. Check the conversation before sending again.")); });
       socket.on("data", chunk => this.read(chunk));

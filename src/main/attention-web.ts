@@ -16,6 +16,7 @@ import { MAX_CODEX_UPLOAD_BODY } from "../shared/codex-attachments";
 import { CodexTurnOptions } from "../shared/codex-turn-controls";
 
 export interface WebCodexInstances {
+  followUps?: Pick<import("./codex-follow-ups").CodexFollowUps, "handle">;
   instances: Pick<CodexInstanceService, "list" | "refresh" | "onChanged">;
   messages: Pick<CodexInstanceMessages, "conversations" | "send"> & Partial<Pick<CodexInstanceMessages, "turnSettings">>;
 }
@@ -100,6 +101,10 @@ export function createAttentionWeb(options: {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
         streams.add(res); res.on("close", () => streams.delete(res)); writeSnapshot(res);
         if (options.codex) writeEvent(res, "codex-instances", options.codex.instances.list());
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/codex-follow-up" && options.codex?.followUps) {
+        sendJson(res, 200, await options.codex.followUps.handle("web:" + user, await readJson(req)));
         return;
       }
       if (req.method === "GET" && pathname.startsWith("/api/requests/")) {

@@ -50,11 +50,13 @@ export class CodexAppServer implements CodexRpc {
   close() { this.fail(new Error("Codex project runtime closed."), false); }
 
   private call(method: string, params: unknown): Promise<any> {
-    if (this.closed) return Promise.reject(new Error("Codex project runtime is closed."));
+    if (this.closed) return Promise.reject(method === "thread/queue/add"
+      ? new CodexTurnNotStartedError("Codex closed before the follow-up was queued.")
+      : new Error("Codex project runtime is closed."));
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => this.fail(new Error("Codex did not confirm delivery in time. Check the conversation before sending again.")), this.options.timeoutMs ?? 30000);
-      this.pending.set(id, { turn: ["turn/start", "turn/steer"].includes(method), resolve, reject, timer });
+      this.pending.set(id, { turn: ["turn/start", "turn/steer", "thread/queue/add"].includes(method), resolve, reject, timer });
       try { this.write({ id, method, params }); } catch (error) { this.fail(error as Error); }
     });
   }

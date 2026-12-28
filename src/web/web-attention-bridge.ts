@@ -120,6 +120,17 @@ export class WebAttentionBridge implements AttentionBridge, CodexInstancesBridge
   answerAttentionQuestion(source: string, id: string, answers: CodexQuestionAnswer[]) { return this.deliver<CodexAnswerReceipt>(source, id, "answers", answers); }
   getAttentionApproval(source: string, id: string) { return this.request<CodexApproval>(this.route(source, id, "approvals")); }
   answerAttentionApproval(source: string, id: string, decision: CodexApprovalDecision) { return this.deliver<CodexApprovalReceipt>(source, id, "approvals", decision); }
+  async codexFollowUp(request: import("../shared/codex-queue").FollowUpRequest): Promise<import("../shared/codex-queue").FollowUpResult> {
+    try { return await this.request("/api/codex-follow-up", request); }
+    catch (error) {
+      // A refused POST cannot have added a queue entry. A failed status
+      // check says nothing about the earlier POST and must keep its lock.
+      if (request.action === "enqueue" && error instanceof RequestRejected) {
+        return { state: "rejected", reason: error.message };
+      }
+      throw error;
+    }
+  }
   getCodexInstances() { return this.request<CodexInstancesSnapshot>("/api/codex-instances"); }
   async refreshCodexInstances() {
     const snapshot = await this.request<CodexInstancesSnapshot>("/api/codex-instances/refresh", {});

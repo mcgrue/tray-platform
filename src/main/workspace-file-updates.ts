@@ -2,7 +2,7 @@ import { ChildProcess, spawn } from "child_process";
 import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
-import { CodexInstance } from "../shared/codex-instances";
+import { CodexActivityState, CodexInstance } from "../shared/codex-instances";
 
 export interface CodexTurnOwner {
   processIdentity: string;
@@ -108,6 +108,52 @@ export class CodexFileUpdates {
     const response = await (this.options.readOwners ? this.options.readOwners(sinceSeconds) : this.readOwners(sinceSeconds, includeSubmissions));
     if (!Array.isArray(response) || !response.every(isTurnOwner)) throw new Error("Codex turn ownership is unavailable.");
     return response;
+  }
+
+  /** Only a verified execution's own lifecycle events can substitute for a missing IPC feed. */
+  async readTurnActivity(owner: CodexTurnOwner, now: number): Promise<CodexActivityState | undefined> {
+    const file = owner.rolloutPath;
+    if (this.closed || !this.isSessionPath(file)) return;
+    try {
+      const resolved = await fs.realpath(file);
+      if (!this.isSessionPath(resolved)) return;
+      const handle = await fs.open(resolved, "r");
+      try {
+        const { size } = await handle.stat();
+        const head = Buffer.alloc(Math.min(size, 64 * 1024));
+        const first = await handle.read(head, 0, head.length, 0);
+        const end = head.subarray(0, first.bytesRead).indexOf(10);
+        if (end < 0) return;
+        const meta = JSON.parse(head.toString("utf8", 0, end));
+        if (meta.type !== "session_meta" || meta.payload?.id !== owner.threadId) return;
+        const tail = Buffer.alloc(Math.min(size, 256 * 1024));
+        const offset = size - tail.length;
+        const { bytesRead } = await handle.read(tail, 0, tail.length, offset);
+        if (bytesRead !== tail.length || (await handle.stat()).size !== size) return;
+        const lines = tail.toString("utf8").split("\n");
+        // Discard the possibly partial first line, never a malformed final line.
+        for (let i = lines.length - 1; i >= (offset ? 1 : 0); i--) {
+          if (!lines[i].trim()) continue;
+          const record = JSON.parse(lines[i]);
+          const event = record.payload;
+          if (event?.turn_id && event.turn_id !== owner.turnId) return;
+          if (record.type !== "event_msg") continue;
+          if (event?.thread_id && event.thread_id !== owner.threadId) return;
+          // A newly admitted user message can precede both the ownership
+          // query and the next lifecycle event. Don't reuse the prior idle.
+          if (event?.type === "user_message" && !event.turn_id) return;
+          if (!["task_complete", "turn_aborted", "task_started", "item_completed"].includes(event?.type)) continue;
+          const time = Date.parse(record.timestamp);
+          if (event.turn_id !== owner.turnId || !Number.isFinite(time) || time > now) return;
+          if (event.type === "task_complete" || event.type === "turn_aborted") {
+            return time >= Math.floor(owner.firstObservedAt) ? "idle" : undefined;
+          }
+          // An abandoned open turn must age out, even if the process is still running.
+          if (now - Math.max(time, owner.lastObservedAt) <= 30000) return "working";
+          return;
+        }
+      } finally { await handle.close(); }
+    } catch { /* Missing, rotated or incomplete history cannot establish activity. */ }
   }
 
   private isSessionPath(file: string): boolean {

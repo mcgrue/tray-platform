@@ -48,6 +48,18 @@ export class CodexMessageService {
   private readonly resumeCompletion?: (item: AttentionItem, message: CodexMessage, options?: CodexTurnOptions) => Promise<CodexMessageReceipt>,
   private readonly catalogFor?: (item: AttentionItem) => Promise<CodexTurnSettings>) {}
 
+  async directAvailable(sessionId: string): Promise<boolean> {
+    if (this.closed || this.projectMessages?.owns(sessionId)) return true;
+    const client = this.createClient();
+    this.clients.add(client);
+    try {
+      await client.connect();
+      const owner = await client.request("thread-owner-discovery", { hostId: "local", conversationId: sessionId }, 1);
+      return owner.resultType === "success" && !!owner.handledByClientId;
+    } catch { return false; }
+    finally { client.close(); this.clients.delete(client); }
+  }
+
   async turnSettings(item: AttentionItem, expectedOwner?: string, catalog?: CodexTurnSettings): Promise<CodexTurnSettings> {
     const sessionId = attentionCodexSession(item);
     if (!sessionId) throw new Error("This item has no Codex session.");
@@ -56,7 +68,11 @@ export class CodexMessageService {
     if (this.projectMessages?.owns(sessionId)) return available;
     const client = this.createClient(); this.clients.add(client);
     try {
-      await client.connect();
+      try { await client.connect(); }
+      catch (error) {
+        if (!(error instanceof CodexTurnNotStartedError)) throw error;
+        return { available: false, current: {}, models: [], reason: "Open Codex to change settings for this conversation." };
+      }
       const discovery = await client.request("thread-owner-discovery", { hostId: "local", conversationId: sessionId }, 1);
       if (discovery.resultType === "error" && discovery.error === "no-client-found") return available;
       result(discovery, "thread-owner-discovery");
